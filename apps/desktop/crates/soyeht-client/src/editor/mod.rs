@@ -553,6 +553,9 @@ impl Editors {
                 .unwrap_or_default(),
             Failure::Read {
                 file_id, attempt, ..
+            }
+            | Failure::ReadTooLarge {
+                file_id, attempt, ..
             } if self.attempts.read_superseded(&file_id, attempt) => Vec::new(),
             Failure::Tabs {
                 workspace_id,
@@ -564,19 +567,13 @@ impl Editors {
                 from_line,
                 reason,
                 ..
-            } => {
-                let effects = self
-                    .files
-                    .get_mut(&file_id)
-                    .map(|file| {
-                        let mut effects = file.read_failed(from_line);
-                        effects.extend(file.page_not_read(&reason));
-                        effects
-                    })
-                    .unwrap_or_default();
-                self.page_failed(&file_id, &reason, panes);
-                effects
-            }
+            } => self.read_failed(&file_id, from_line, &reason, false, panes),
+            Failure::ReadTooLarge {
+                file_id,
+                from_line,
+                reason,
+                ..
+            } => self.read_failed(&file_id, from_line, &reason, true, panes),
             Failure::Tabs {
                 workspace_id,
                 reason,

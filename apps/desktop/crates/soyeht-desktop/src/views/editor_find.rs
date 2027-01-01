@@ -328,14 +328,29 @@ fn find_step(
 #[cfg(test)]
 mod tests {
     use super::super::editor_tabs::tests::open_editor;
-    use soyeht_client::editor::keys::Action;
+    use crate::workbench::Workbench;
+    use soyeht_client::{
+        Command, Effect, Event,
+        editor::{EditorCommand, EditorEvent, keys::Action},
+    };
+    use soyeht_protocol::TextPosition;
 
-    #[gpui::test]
-    fn find_bar_takes_nothing_while_disk_version_is_shown(cx: &mut gpui::TestAppContext) {
+    /// A window with a file open and its find bar searching for "a".
+    fn searching(
+        cx: &mut gpui::TestAppContext,
+        check: impl FnOnce(&mut Workbench, &mut gpui::Context<Workbench>),
+    ) {
         let wb = open_editor(cx);
         wb.update(cx, |this, cx| {
             this.open_find("t");
             this.type_in_editor("t", "a", cx);
+            check(this, cx);
+        });
+    }
+
+    #[gpui::test]
+    fn find_bar_takes_nothing_while_disk_version_is_shown(cx: &mut gpui::TestAppContext) {
+        searching(cx, |this, cx| {
             assert_eq!(this.panes.of("t").editor.find.query, "a");
 
             let file = this.state.editors.file_of_pane_mut("t").unwrap();
@@ -358,6 +373,54 @@ mod tests {
                 .close_compare();
             this.editor_action("t", Action::Find, cx);
             assert!(this.panes.of("t").editor.find.open);
+        });
+    }
+
+    #[gpui::test]
+    fn stepping_find_after_closing_reopens_the_bar(cx: &mut gpui::TestAppContext) {
+        searching(cx, |this, cx| {
+            this.close_find("t");
+            assert!(!this.panes.of("t").editor.find.open);
+
+            this.editor_action("t", Action::FindNext, cx);
+            assert!(this.panes.of("t").editor.find.open);
+        });
+    }
+
+    #[gpui::test]
+    fn stepping_find_while_landing_searches_from_the_pending_match(cx: &mut gpui::TestAppContext) {
+        searching(cx, |this, _| {
+            let file = this.state.editors.file_of_pane("t").unwrap();
+            let seq = file.search.pending().unwrap();
+            let file_id = file.doc.file_id.clone();
+            let revision = file.doc.revision.clone();
+            let result = serde_json::from_value(serde_json::json!({
+                "revision": revision, "total": 2,
+                "current": {"index": 0, "range": {
+                    "start": {"line": 4800, "column": 1},
+                    "end": {"line": 4800, "column": 4}}},
+                "visible": []
+            }))
+            .unwrap();
+            this.state.apply(Event::Editor(EditorEvent::Found {
+                seq,
+                file_id,
+                result,
+            }));
+            assert!(this.state.editors.file_of_pane("t").unwrap().is_landing());
+
+            let next = this.step_find("t", true);
+            let from = next.into_iter().find_map(|effect| match effect {
+                Effect::Send(Command::Editor(EditorCommand::Find { from, .. })) => Some(from),
+                _ => None,
+            });
+            assert_eq!(
+                from,
+                Some(TextPosition {
+                    line: 4800,
+                    column: 4
+                })
+            );
         });
     }
 }

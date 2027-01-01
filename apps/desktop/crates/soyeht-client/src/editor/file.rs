@@ -37,7 +37,7 @@ use soyeht_protocol::{
     EditorLanguage, FileAuthor, FileConflictChoice, FileDocument, FileReadResult, FileUndoResult,
     TextPosition, TextRange, WritingFormatKind,
 };
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 pub use compare::DiskView;
 pub use conflict::{ConflictView, Shown};
@@ -109,6 +109,12 @@ pub struct EditorFile {
     pub(in crate::editor) pin_asked: bool,
     /// The first line of the page being read.
     reading: Option<u32>,
+    /// The revision of the file when that page was asked for.
+    read_at: String,
+    /// Lines longer than a page can be, which the engine refused, until the text changes.
+    too_large: HashSet<u32>,
+    /// Where the last page that the engine cut short ended.
+    cut_at: Option<u32>,
     /// Where the caret goes once the page that holds it has been read, and the first line of
     /// that page: a page read earlier does not take it.
     pending: Option<(u32, Selection)>,
@@ -166,6 +172,9 @@ impl EditorFile {
             closes: closing::Closes::default(),
             pin_asked: false,
             reading: None,
+            read_at: String::new(),
+            too_large: HashSet::new(),
+            cut_at: None,
             pending: None,
             held: VecDeque::new(),
             replaying: false,
@@ -178,6 +187,17 @@ impl EditorFile {
         }
     }
 
+    /// Forgets which lines a page does not reach: the text is another one now.
+    fn text_changed(&mut self) {
+        self.too_large.clear();
+        self.cut_at = None;
+    }
+
+    /// Whether `line` is longer than a page can be: nothing of it is shown.
+    pub fn is_line_too_large(&self, line: u32) -> bool {
+        self.too_large.contains(&line)
+    }
+
     /// The range an edit replaces. A caret that is not on the page moves to the first line in
     /// view, as the Mac's text view puts it in the page it shows.
     pub fn range_to_edit(&mut self) -> Option<TextRange> {
@@ -185,6 +205,10 @@ impl EditorFile {
         let range = self.selection.range();
         if page.holds(range.start.line) && page.holds(range.end.line) {
             return Some(range);
+        }
+        // The line in view is one that cannot be shown: no other one takes the key.
+        if self.too_large.contains(&self.view.0) {
+            return None;
         }
         let at = page.clamp(&position(self.view.0, 0));
         self.selection = Selection::caret(at.clone());
@@ -262,6 +286,7 @@ impl EditorFile {
             return Vec::new();
         }
         self.reading = Some(from_line);
+        self.read_at.clone_from(&self.doc.revision);
         vec![send(EditorCommand::Read(self.request(from_line)))]
     }
 
@@ -293,6 +318,7 @@ impl EditorFile {
         }
         let start = self.start();
         self.reading = None;
+        self.search.wait_for_page();
         self.read(start)
     }
 
@@ -350,6 +376,10 @@ impl EditorFile {
         let missed = waited_line
             .filter(|line| *line >= page.to_line() && page.to_line() < self.lines)
             .filter(|line| *line != result.from_line);
+        self.too_large.retain(|line| !page.holds(*line));
+        if page.to_line() < self.lines && page.to_line() - page.from_line < asked {
+            self.cut_at = Some(page.to_line());
+        }
         self.page = Some(page);
         let mut effects = Vec::new();
         if let (Some(line), Some(target)) = (missed, waited_target) {
@@ -376,7 +406,7 @@ impl EditorFile {
     pub fn show(&mut self, first_line: u32, rows: u32) -> Vec<Effect> {
         self.view = (first_line, rows);
         let Some(page) = self.page.as_ref() else {
-            return if self.has_unsent() {
+            return if self.has_unsent() || self.too_large.contains(&0) {
                 Vec::new()
             } else {
                 self.read(0)
@@ -390,8 +420,21 @@ impl EditorFile {
             asked_lines: page.asked,
             total_lines: self.lines,
         };
+        let last = first_line.saturating_add(rows.max(1)).min(self.lines);
+        let in_view = page.holds(first_line) && page.holds(last.saturating_sub(1));
+        let from = page.from_line;
+        // A page that would start with a line too long for one, or would be cut short before the
+        // end of the view, starts at the view instead, when the page loaded does not hold it.
+        let start = window.requested_start().and_then(|start| {
+            let cut = self.cut_at.is_some_and(|at| start < at && at < last);
+            if !cut && !self.too_large.contains(&start) {
+                return Some(start);
+            }
+            let other = !in_view && first_line != from && !self.too_large.contains(&first_line);
+            other.then_some(first_line)
+        });
         // One page at a time: the next view is judged when this page has arrived.
-        match window.requested_start() {
+        match start {
             Some(start) if !self.has_unsent() && self.reading.is_none() => self.read(start),
             _ => Vec::new(),
         }
@@ -453,10 +496,10 @@ impl EditorFile {
             self.selection = Selection::caret(caret.clone());
         }
         self.reveal = true;
+        self.search.keep_caret();
         if plan.edits.is_empty() {
             return Vec::new();
         }
-        self.search.keep_caret();
         let delta: i64 = plan
             .replacements
             .iter()
@@ -474,24 +517,43 @@ impl EditorFile {
         // Typed on the text of the page, whatever the document has moved to since.
         self.queue
             .push(&plan.edits, &page.revision, &self.doc.disk_revision);
-        self.flush()
+        self.text_changed();
+        let effects = self.flush();
+        self.search_held();
+        effects
     }
 
     /// A read did not come. A file that got shorter than the page's first line refuses it, and
     /// the view would stay on a page that is gone: the page is read again from the end of the
     /// file, or from its start. Of two reads that fail, the second is the last.
-    /// `failed` is the first line of the page that was read.
-    pub fn read_failed(&mut self, failed: u32) -> Vec<Effect> {
+    /// `failed` is the first line of the page that was read. A line that is `too_large` is not
+    /// asked for again, and the page on screen stays.
+    pub fn read_failed(&mut self, failed: u32, too_large: bool) -> Vec<Effect> {
         let ours = self.reading == Some(failed);
         if ours {
             self.reading = None;
         }
+        // An answer about an older text says nothing of the lines of this one.
+        let too_large =
+            too_large && ours && !self.has_unsent() && self.read_at == self.doc.revision;
+        if too_large {
+            self.too_large.insert(failed);
+        }
         // The page that was to replace one whose text is not the file's did not come: that one
         // is taken down and the head of the file is read, which every text has. What waits for
         // the caret stays.
-        if ours && self.drop_left_over_page() {
+        if ours && self.drop_left_over_page() && !(too_large && failed == 0) {
             self.pending = Some((0, self.selection.clone()));
             return self.read(0);
+        }
+        // The page that was to lead the line the caret is going to starts with one too long: the
+        // page that starts at the caret's line is read, once.
+        if let Some((start, target)) = self.pending.as_mut()
+            && (too_large && *start == failed && target.head.line != failed)
+        {
+            *start = target.head.line;
+            let line = *start;
+            return self.read(line);
         }
         // The caret never lands when the page it waits for fails, or when no read is left that
         // could bring it: what waited for it has no place to go.
@@ -507,7 +569,7 @@ impl EditorFile {
                 effects.extend(self.settled());
             }
         }
-        if !ours || failed == 0 || self.has_unsent() {
+        if !ours || failed == 0 || too_large || self.has_unsent() {
             return effects;
         }
         let total = self.doc.line_count;
@@ -625,6 +687,7 @@ impl EditorFile {
             Some(cursor) => {
                 let start = self.wait_for(Selection::caret(cursor));
                 self.reading = None;
+                self.search.wait_for_page();
                 self.read(start)
             }
             None => self.reread(),
@@ -645,6 +708,7 @@ impl EditorFile {
             Selection::selecting(within(&self.selection.anchor), within(&self.selection.head));
         self.pending = Some((start, target));
         self.reading = None;
+        self.search.wait_for_page();
         self.read(start)
     }
 

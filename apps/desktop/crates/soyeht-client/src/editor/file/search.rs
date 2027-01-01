@@ -21,6 +21,8 @@ pub struct Search {
     seq: u64,
     /// The numbered search with no answer yet, whether sent or waiting for edits.
     pending: Option<u64>,
+    /// The pending search is asked once a newer page has come.
+    awaits_page: bool,
     /// What is searched for, while a bar asks for it: it is asked again when the text changes.
     asked: Option<FileFindQuery>,
     /// The search the person asked for that has no answer yet: where it started and which way.
@@ -45,14 +47,19 @@ impl Search {
         self.going = None;
     }
 
-    /// Whether a search the person asked for has no answer yet.
-    pub(super) fn is_going(&self) -> bool {
-        self.going.is_some()
+    /// A newer page is being read: answers to an earlier search are dropped while `going` waits.
+    pub(super) fn wait_for_page(&mut self) {
+        if self.pending.is_some() {
+            self.seq += 1;
+            self.pending = Some(self.seq);
+            self.awaits_page = true;
+        }
     }
 
     /// There is no count, for `problem`; what was on its way takes the selection nowhere.
     fn fail(&mut self, problem: String) {
         self.pending = None;
+        self.awaits_page = false;
         self.going = None;
         self.result = None;
         self.waiting = false;
@@ -61,6 +68,13 @@ impl Search {
 }
 
 impl EditorFile {
+    /// Where the selection is, or where it is heading once the page that holds it arrives.
+    pub fn target_selection(&self) -> &Selection {
+        self.pending
+            .as_ref()
+            .map_or(&self.selection, |(_, target)| target)
+    }
+
     /// The person searches the whole file for `query` from `from`: the match takes the selection.
     pub fn find(&mut self, query: FileFindQuery, from: TextPosition, forward: bool) -> Vec<Effect> {
         // The count of other words is not left up while these wait for the edits.
@@ -80,6 +94,7 @@ impl EditorFile {
         };
         // An answer to an earlier request is about other words or an older text.
         self.search.seq += 1;
+        self.search.awaits_page = false;
         self.search.waiting = false;
         if let Some(why) = self.search_blocked() {
             self.search.fail(why);
@@ -126,7 +141,7 @@ impl EditorFile {
     }
 
     /// The edits stopped on their way: a bar that is waiting for them says why.
-    pub(super) fn search_held(&mut self) {
+    pub(in crate::editor) fn search_held(&mut self) {
         if let Some(why) = self
             .search_blocked()
             .filter(|_| self.search.asked.is_some())
@@ -135,10 +150,17 @@ impl EditorFile {
         }
     }
 
+    /// The page a search waits for did not come, and no other is on its way.
+    pub(in crate::editor) fn search_not_read(&mut self, reason: &str) {
+        if self.search.awaits_page && self.reading.is_none() {
+            self.search.fail(reason.to_owned());
+        }
+    }
+
     /// Whether what came for the request `seq` is about the text and the words asked now. What was
     /// typed since is searched once the engine has it.
     fn is_the_search(&self, seq: u64) -> bool {
-        seq == self.search.seq && !self.has_unsent()
+        self.search.pending == Some(seq) && !self.has_unsent()
     }
 
     /// What the search found. The match of a search the person asked for is selected, and when the

@@ -86,6 +86,7 @@ impl Editors {
                     file.doc.revision = event.draft_revision;
                     file.doc.disk_revision = event.disk_revision;
                     file.doc.conflicted = true;
+                    file.search_held();
                 }
                 Vec::new()
             }

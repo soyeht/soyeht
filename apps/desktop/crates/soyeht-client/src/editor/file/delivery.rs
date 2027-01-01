@@ -252,8 +252,8 @@ impl EditorFile {
     /// asked for after the edits is not done.
     pub fn disconnected(&mut self) -> bool {
         self.offline = true;
-        // A search the person waits for cannot be answered on this connection.
-        if self.search.is_going() {
+        // A search with no answer yet cannot get one on this connection.
+        if self.search.pending().is_some() {
             self.search_held();
         }
         self.queue.stop();
@@ -319,6 +319,7 @@ impl EditorFile {
         // before, as after its database was restored.
         let was_conflicted = self.doc.conflicted;
         self.doc = doc;
+        self.text_changed();
         if !self.doc.conflicted {
             self.say_nothing();
         }

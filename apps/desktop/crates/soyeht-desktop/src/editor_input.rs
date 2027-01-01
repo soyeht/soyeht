@@ -94,9 +94,18 @@ impl Workbench {
         if let (true, Some(at)) = (wants_reveal, head_cell) {
             ui.reveal(head.line, at);
         }
-        ui.clamp(lines, ui.longest);
-        let (top, left) = (ui.top, ui.left);
+        ui.clamp_top(lines);
         let first_line = ui.first_line();
+        let longest = file.page.as_ref().map_or(0, |page| {
+            (first_line..first_line.saturating_add(in_view))
+                .filter_map(|line| page.line(line))
+                .map(|line| line_cells(&line.text))
+                .max()
+                .unwrap_or(0)
+        });
+        ui.longest = longest;
+        ui.clamp(lines, longest);
+        let (top, left) = (ui.top, ui.left);
         let find_open = ui.find.open;
         let requests = self.state.editors.show(pane_id, first_line, in_view);
         self.run_effects(requests);
@@ -118,12 +127,8 @@ impl Workbench {
             matches,
             (first_line, in_view, lines),
             (first_cell, columns),
+            |line| file.is_line_too_large(line),
         );
-        let longest = (first_line..first_line.saturating_add(in_view))
-            .filter_map(|line| page.line(line))
-            .map(|line| line_cells(&line.text))
-            .max()
-            .unwrap_or(0);
         let caret = (page.holds(head.line) && head.line >= first_line)
             .then(|| {
                 (
@@ -148,7 +153,6 @@ impl Workbench {
                 .map(str::to_owned),
         };
         let ui = &mut self.panes.of(pane_id).editor;
-        ui.longest = longest;
         ui.caret = frame.caret_area(bounds);
         Some(frame)
     }
@@ -411,7 +415,7 @@ impl Workbench {
             .editors
             .file_of_pane_mut(pane_id)
             .map(|file| {
-                let from = file.selection.range().start;
+                let from = file.target_selection().range().start;
                 file.find(query, from, true)
             })
             .unwrap_or_default();
@@ -453,11 +457,12 @@ impl Workbench {
             self.open_find(pane_id);
             return Vec::new();
         };
+        self.panes.of(pane_id).editor.find.open = true;
         self.state
             .editors
             .file_of_pane_mut(pane_id)
             .map(|file| {
-                let range = file.selection.range();
+                let range = file.target_selection().range();
                 let from = if forward { range.end } else { range.start };
                 file.find(query, from, forward)
             })

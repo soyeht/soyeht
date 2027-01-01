@@ -106,6 +106,9 @@ impl EditorFile {
             doc.disk_revision.clone_from(&self.doc.disk_revision);
             doc.conflicted = self.doc.conflicted;
         }
+        if self.doc.revision != doc.revision {
+            self.text_changed();
+        }
         self.doc = doc;
         if !self.doc.conflicted {
             self.say_nothing();
