@@ -287,10 +287,10 @@ fn no_signal_waits_on_awake_time_across_computer_sleep() {
 }
 
 fn pane_in_no_signal() -> (Core, std::path::PathBuf) {
-    let limit = soyeht_protocol::limits::NO_SIGNAL_SEC as i64 * 1000;
     let (mut core, root) = working_agent_pane(Some(1_000_000));
     core.clock = Arc::new(AwakeClock(1_000_000, 50));
     core.check_agent_deadlines("agent").unwrap();
+    let limit = soyeht_protocol::limits::NO_SIGNAL_SEC as i64 * 1000;
     core.clock = Arc::new(AwakeClock(1_000_000 + limit, 50 + limit));
     core.check_agent_deadlines("agent").unwrap();
     assert_eq!(core.panes["agent"].stored.pane.state, PaneState::NoSignal);
