@@ -328,8 +328,10 @@ fn requested_after_a_loss(waiting: &[(&str, &str)]) -> Vec<(String, ConfigValue)
 #[test]
 fn a_new_session_is_asked_for_the_lost_ones_model_and_effort_when_it_offers_them() {
     let model = |name: &str| vec![("model".to_owned(), ConfigValue::V0(name.into()))];
-    // The high effort is not offered: asking for it would hold the queue for ever.
-    assert_eq!(requested_after_a_loss(&[]), model("model-old"));
+    // The model in use offers no high effort; the lost session's model, asked for first, did.
+    let mut both = model("model-old");
+    both.insert(0, ("effort".to_owned(), ConfigValue::V0("high".into())));
+    assert_eq!(requested_after_a_loss(&[]), both);
     assert_eq!(
         requested_after_a_loss(&[("model", "model-new")]),
         model("model-new"),

@@ -127,7 +127,7 @@ pub(crate) fn open(
     }
 }
 
-fn finish_configuration(
+pub(super) fn finish_configuration(
     state: &mut State,
     saved: &StoredPane,
     operation: soyeht_protocol::ConfigOperation,
@@ -150,11 +150,15 @@ fn finish_configuration(
         });
     let result = match confirmation {
         Ok(options) => {
-            if let Some(key) = state.initial_option.take() {
-                state.requested_options.remove(&key);
+            let initial = state.initial_option.take();
+            if let Some(key) = &initial {
+                state.requested_options.remove(key);
             }
             super::configuration::confirmed(state, options, &operation.config_id);
-            state.initial_config_failed = false;
+            // A mode held to its ceiling says nothing of the option that failed before it.
+            if initial.as_deref() != Some(super::configuration::MODE_KEY) {
+                state.initial_config_failed = false;
+            }
             changes.events.push(pending(&PaneConfigChangedDraft {
                 pane_id: saved.pane.pane_id.clone(),
                 config_id: operation.config_id.clone(),
