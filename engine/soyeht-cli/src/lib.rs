@@ -134,7 +134,7 @@ impl Client {
 
     fn with_retry<T>(
         &mut self,
-        can_retry: bool,
+        may_ask_again: impl Fn(&Error) -> bool,
         mut run: impl FnMut(&mut Self) -> Result<T>,
     ) -> Result<T> {
         let mut reconnect = false;
@@ -157,7 +157,7 @@ impl Client {
                 }
             }
             match run(self) {
-                Err(error) if can_retry && attempt + 1 < attempts && retryable(&error) => {
+                Err(error) if attempt + 1 < attempts && may_ask_again(&error) => {
                     reconnect = true;
                 }
                 result => return result,
@@ -167,9 +167,10 @@ impl Client {
     }
 
     pub fn request<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
-        self.with_retry(method != method::HELLO, |client| {
-            client.request_once(method, params.clone())
-        })
+        self.with_retry(
+            |error| may_ask_again(method, error),
+            |client| client.request_once(method, params.clone()),
+        )
     }
 
     fn request_once<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
@@ -185,10 +186,11 @@ impl Client {
     }
 
     pub fn snapshot(&mut self) -> Result<Snapshot> {
-        self.with_retry(true, Self::snapshot_once)
+        self.with_retry(retryable, Self::snapshot_once)
     }
 
     fn snapshot_once(&mut self) -> Result<Snapshot> {
+        self.socket.set_read_timeout(Some(self.patience.io))?;
         let id = self.begin(method::STATE_SNAPSHOT, json!({}))?;
         let mut assembler = SnapshotAssembler::default();
         loop {
@@ -203,6 +205,16 @@ impl Client {
             }
         }
     }
+}
+
+/// Whether `method` is sent again after `error`. A message that had no answer in `MESSAGE_TIMEOUT`
+/// is not: each new wait would be as long.
+fn may_ask_again(method: &str, error: &Error) -> bool {
+    let timed_out = matches!(
+        error.io_kind(),
+        Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+    );
+    method != method::HELLO && !(method == method::AGENT_MESSAGE && timed_out) && retryable(error)
 }
 
 fn retryable(error: &Error) -> bool {
@@ -272,6 +284,16 @@ mod tests {
         )
         .unwrap();
         stream
+    }
+
+    #[test]
+    fn a_message_without_an_answer_in_its_time_is_not_sent_again() {
+        let slow = Error::Io(io::Error::from(io::ErrorKind::TimedOut));
+        assert!(!may_ask_again(method::AGENT_MESSAGE, &slow));
+        assert!(may_ask_again(method::PANE_CLOSE, &slow));
+        let closed = Error::UnexpectedFrame;
+        assert!(may_ask_again(method::AGENT_MESSAGE, &closed));
+        assert!(!may_ask_again(method::HELLO, &closed));
     }
 
     #[test]
