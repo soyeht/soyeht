@@ -2,7 +2,7 @@
 
 use crate::draft::{Draft, PermissionChoice};
 use soyeht_protocol::{
-    PermissionOption, RenderedItem, RenderedItemKind, ToolCall, ToolStatus,
+    PermissionOption, RenderedItem, RenderedItemKind, ToolCall, ToolStatus, TurnStopReason,
     limits::{
         RENDERED_VIEW_CHOICE_KEYS_BYTES, RENDERED_VIEW_CHOICE_LABEL_CHARS, RENDERED_VIEW_CHOICES,
         RENDERED_VIEW_ITEM_BYTES, RENDERED_VIEW_PAGE_BYTES, RENDERED_VIEW_PAGE_ITEMS,
@@ -18,6 +18,8 @@ const NAME_CHARS: usize = 64;
 
 struct Held {
     seq: u64,
+    /// The `seq` it had when it first appeared.
+    order: u64,
     item: RenderedItem,
 }
 
@@ -38,7 +40,8 @@ pub struct Page {
 pub struct View {
     held: VecDeque<Held>,
     next_seq: u64,
-    /// The `seq` before which a client's copy is no longer true (the record was replaced).
+    /// The `seq` before which a client's copy is no longer true: the record was replaced, or the
+    /// window let go an item that appeared after it, which that client can never get.
     reset_seq: u64,
     earlier: bool,
     ignored: u32,
@@ -201,6 +204,9 @@ impl View {
             }
             Draft::Truncate { after } => self.truncate(after.as_deref()),
             Draft::TurnEnd { id, at, reason } => {
+                if reason == TurnStopReason::Cancelled {
+                    self.stop_running();
+                }
                 self.put(id, RenderedItemKind::TurnEnd, at, |item| {
                     item.stop_reason = Some(reason.clone());
                 });
@@ -264,6 +270,21 @@ impl View {
         }
     }
 
+    /// The turn was interrupted: the calls no record ended stopped with it.
+    fn stop_running(&mut self) {
+        let running: Vec<String> = self
+            .held
+            .iter()
+            .filter(|held| held.item.kind == RenderedItemKind::ToolCall)
+            .filter_map(|held| held.item.tool.as_ref())
+            .filter(|tool| tool.status == ToolStatus::InProgress)
+            .map(|tool| tool.tool_call_id.clone())
+            .collect();
+        for call_id in running {
+            self.settle(&call_id, true);
+        }
+    }
+
     fn kind_of(&self, id: &str) -> Option<RenderedItemKind> {
         self.held
             .iter()
@@ -286,11 +307,14 @@ impl View {
             Some(position) => &mut self.held[position],
             None => {
                 while self.held.len() >= RENDERED_VIEW_WINDOW_ITEMS {
-                    self.held.pop_front();
+                    if let Some(gone) = self.held.pop_front() {
+                        self.reset_seq = self.reset_seq.max(gone.order);
+                    }
                     self.earlier = true;
                 }
                 self.held.push_back(Held {
                     seq,
+                    order: seq,
                     item: RenderedItem {
                         local_id: id,
                         seq: seq.to_string(),
