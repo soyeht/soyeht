@@ -112,6 +112,18 @@ fn an_error_to_session_new_forgets_the_updates_held_for_it() {
 }
 
 #[test]
+fn the_session_of_a_probe_leaves_the_choices_of_the_pane_alone() {
+    let mut state = offering(json!([]));
+    state.options = Options::from_response(&json!({"modes": {"currentModeId": "plan",
+        "availableModes": [{"id": "plan", "name": "Plan"}]}}))
+    .unwrap();
+    let chosen = state.options.values.clone();
+    let named = Ok(json!({"sessionId": "probe"}));
+    probe::probe_new_response(&mut state, &mut pane(), &mut Changes::default(), named, 0).unwrap();
+    assert_eq!(state.options.values, chosen);
+}
+
+#[test]
 fn a_stop_reason_the_engine_does_not_know_is_refused_not_passed_on() {
     assert_eq!(
         decode_stop_reason(&json!({"stopReason":"end_turn"})).unwrap(),

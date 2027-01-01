@@ -219,6 +219,10 @@ pub struct State {
     #[serde(skip)]
     pub(crate) held_overflowed: bool,
     pub probe_session_id: Option<String>,
+    /// What the session of a probe offers, apart from the pane's own `options`: both are thrown
+    /// away with the process that was probed.
+    #[serde(default)]
+    pub probe_options: Options,
     pub probe_started_ms: Option<i64>,
     pub login_pane_id: Option<String>,
     /// A sign-in terminal whose command exited 0. It stays open until the
@@ -320,6 +324,7 @@ impl State {
             held_updates: Vec::new(),
             held_overflowed: false,
             probe_session_id: None,
+            probe_options: Options::default(),
             probe_started_ms: None,
             login_pane_id: None,
             unconfirmed_login_pane_id: None,
