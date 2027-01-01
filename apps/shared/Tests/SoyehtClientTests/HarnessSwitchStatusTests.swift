@@ -222,6 +222,27 @@ private func readyHarness() -> HarnessInfo {
   #expect(!client.canSwitchAgentHarness(paneId))
 }
 
+@MainActor @Test func anotherChangeOrALostConnectionLeavesTheCardOfTheChangeThatRuns() async throws
+{
+  let other = HarnessInfo(
+    id: "registry.third", name: "Third", available: true, capabilities: [], options: [],
+    authMethods: [], source: .built_in, setupState: .ready)
+  for (requested, failure) in [
+    (other, ClientFailure.remote(ErrorKind.internal_error.rawValue, "Did not start")),
+    (readyHarness(), .disconnected),
+  ] {
+    let client = switchingClient(state: .idle)
+    client.connected = true
+    try started(client)
+    client.requestStub = { _, _ in throw failure }
+
+    let outcome = await client.requestAgentHarnessSwitch(paneId, to: requested)
+
+    #expect(outcome == .failed(failure.localizedDescription))
+    #expect(client.agentPanes[paneId]?.harnessSwitch?.phase == .switching)
+  }
+}
+
 /// The done event says the new agent has the pane, not that it is idle: its first turn can
 /// still run, and then a message queues by the rule of any running turn.
 @MainActor @Test(arguments: [PaneState.idle, .working])
