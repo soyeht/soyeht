@@ -74,7 +74,15 @@ impl Page {
             lines: result
                 .lines
                 .iter()
-                .map(|line| Line::new(&line.text, line.highlights.clone()))
+                .map(|line| {
+                    let mut read = Line::new(&line.text, line.highlights.clone());
+                    // The last line of a file has no break: a `\r` at its end is text.
+                    if read.crlf && line.line + 1 >= result.file.line_count {
+                        read.text.push('\r');
+                        read.crlf = false;
+                    }
+                    read
+                })
                 .collect(),
             revision: result.file.revision.clone(),
             asked: u32::try_from(result.lines.len()).unwrap_or(u32::MAX),

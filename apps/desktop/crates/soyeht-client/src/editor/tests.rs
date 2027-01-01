@@ -146,7 +146,7 @@ pub(super) fn open(texts: &[&str], total: u32) -> State {
 }
 
 /// A file of 5000 lines whose first full page, 2000 lines, has been read.
-fn open_full_page() -> State {
+pub(super) fn open_full_page() -> State {
     let texts: Vec<String> = (0..2000).map(|line| format!("l{line}")).collect();
     let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     open(&refs, 5000)
@@ -169,6 +169,23 @@ pub(super) fn caret(state: &State) -> TextPosition {
         .selection
         .head
         .clone()
+}
+
+#[test]
+fn a_bare_carriage_return_on_the_last_line_is_not_treated_as_crlf() {
+    let mut state = open(&["hello\r"], 1);
+    assert_eq!(
+        state.editors.file_of_pane("e1").unwrap().line_ending(),
+        "\n"
+    );
+    assert_eq!(page_text(&state), ["hello\r"]);
+    state.editors.motion("e1", Motion::LineEnd, false);
+    assert_eq!(caret(&state), TextPosition { line: 0, column: 6 });
+    let broken = state.editors.insert("e1", "\n");
+    let edit = &writes(&broken)[0].1[0];
+    assert_eq!((edit.range.start.line, edit.range.start.column), (0, 6));
+    assert_eq!(edit.text, "\n");
+    assert_eq!(page_text(&state), ["hello", ""]);
 }
 
 #[test]

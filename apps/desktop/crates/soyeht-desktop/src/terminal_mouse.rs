@@ -84,7 +84,7 @@ pub(crate) fn attach_terminal_mouse(
     area
 }
 
-fn accepts_input(wb: &Workbench, id: &str) -> bool {
+pub(crate) fn accepts_input(wb: &Workbench, id: &str) -> bool {
     terminal_is_live(
         &wb.state.connection,
         wb.state.pane(id).map(|pane| &pane.state),

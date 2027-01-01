@@ -103,6 +103,106 @@ fn load(state: &State) -> PaneLoad {
 }
 
 #[test]
+fn the_lines_after_one_too_long_for_a_page_are_read() {
+    use super::{
+        selection::Selection,
+        tests::{caret, open, open_full_page, written},
+    };
+    use soyeht_protocol::TextPosition;
+    let read_from = |effects: &[Effect]| match sent(effects).as_slice() {
+        [EditorCommand::Read(page)] => Some(page.from_line),
+        _ => None,
+    };
+    let too_long = |state: &mut State| {
+        state.apply(Event::Editor(EditorEvent::Failed(Failure::ReadTooLarge {
+            file_id: "main".into(),
+            from_line: 3000,
+            attempt: 0,
+            reason: "too long".into(),
+        })))
+    };
+    // A page that would lead the view, or the caret, starts with the long line.
+    let mut state = open_full_page();
+    assert_eq!(read_from(&state.editors.show("e1", 3500, 30)), Some(3000));
+    assert_eq!(read_from(&too_long(&mut state)), None);
+    assert_eq!(read_from(&state.editors.show("e1", 3500, 30)), Some(3500));
+
+    // A page that is cut short before the view does not come back once the view is held.
+    let mut state = open(&["l"], 9000);
+    for (from, lines) in [(2900, 100), (3400, 2000)] {
+        assert_eq!(read_from(&state.editors.show("e1", 3400, 30)), Some(from));
+        state.apply(read("main", "e1", 1, from, &vec!["l"; lines], 9000));
+    }
+    assert_eq!(read_from(&state.editors.show("e1", 3400, 30)), None);
+    assert_eq!(read_from(&state.editors.show("e1", 3399, 30)), Some(3399));
+
+    let mut state = open_full_page();
+    let target = Selection::caret(TextPosition {
+        line: 3500,
+        column: 1,
+    });
+    let file = state.editors.file_of_pane_mut("e1").unwrap();
+    assert_eq!(read_from(&file.place(target.clone())), Some(3000));
+    assert_eq!(read_from(&too_long(&mut state)), Some(3500));
+    state.apply(read("main", "e1", 1, 3500, &["here"], 5000));
+    assert_eq!(caret(&state), target.head);
+    // An answer about the text before says nothing of this one.
+    let mut state = open_full_page();
+    assert_eq!(read_from(&state.editors.show("e1", 3500, 30)), Some(3000));
+    state.editors.insert("e1", "x");
+    state.apply(written("main", "e1", 2, 5000));
+    too_long(&mut state);
+    let file = state.editors.file_of_pane("e1").unwrap();
+    assert!(!file.is_line_too_large(3000));
+}
+
+#[test]
+fn an_oversized_line_stops_retrying_until_the_file_changes_and_blocks_wrong_line_edits() {
+    use super::{
+        selection::{Motion, Selection},
+        tests::{open, page_text, saved, writes},
+    };
+    let mut state = open(&["short"], 3);
+    assert_eq!(sent(&state.editors.show("e1", 1, 10)).len(), 1);
+    let refuse = |state: &mut State| {
+        let refused = state.apply(Event::Editor(EditorEvent::Failed(Failure::ReadTooLarge {
+            file_id: "main".into(),
+            from_line: 1,
+            attempt: 0,
+            reason: "too large".into(),
+        })));
+        assert!(sent(&refused).is_empty());
+    };
+    refuse(&mut state);
+    let too_large = |state: &State| {
+        state
+            .editors
+            .file_of_pane("e1")
+            .unwrap()
+            .is_line_too_large(1)
+    };
+    assert!(too_large(&state));
+    assert!(sent(&state.editors.show("e1", 1, 10)).is_empty());
+    // The caret cannot go there, and a key that waited for it goes nowhere.
+    assert_eq!(
+        sent(&state.editors.motion("e1", Motion::Down, false)).len(),
+        1
+    );
+    assert!(sent(&state.editors.insert("e1", "X")).is_empty());
+    refuse(&mut state);
+    assert!(!state.editors.file_of_pane("e1").unwrap().is_landing());
+    assert_eq!(page_text(&state), ["short"]);
+    state.editors.file_of_pane_mut("e1").unwrap().selection =
+        Selection::caret(soyeht_protocol::TextPosition { line: 2, column: 0 });
+    assert!(writes(&state.editors.insert("e1", "X")).is_empty());
+    assert_eq!(page_text(&state), ["short"]);
+    state.apply(saved("main", "e1", 2, 3));
+    assert!(!too_large(&state));
+    state.apply(read("main", "e1", 2, 0, &["short"], 3));
+    assert_eq!(sent(&state.editors.show("e1", 1, 10)).len(), 1);
+}
+
+#[test]
 fn a_pane_created_without_a_file_finds_it_in_the_tab_list() {
     let mut state = connected();
     assert_eq!(sent(&created(&mut state)), [tabs_request(1)]);
