@@ -85,7 +85,7 @@ fn written_on(revision: u64, conflicted: bool) -> Event {
 }
 
 /// A read that the engine did not answer, of the page that starts at `from_line`.
-fn read_refused(from_line: u32) -> Event {
+pub(super) fn read_refused(from_line: u32) -> Event {
     Event::Editor(EditorEvent::Failed(Failure::Read {
         file_id: "main".into(),
         from_line,
@@ -745,7 +745,8 @@ fn a_reload_that_waited_is_not_left_behind_a_jump_that_is_still_landing() {
 
 /// A conflict on a file of 3000 lines whose page starts at line 100.
 fn in_conflict_far_down() -> State {
-    let mut state = open(&["first"], 3000);
+    let mut state = State::default();
+    connect_with(&mut state, doc("main", "e1", 1, 3000, false));
     state.apply(read("main", "e1", 1, 100, &["far"], 3000));
     state.editors.note_capabilities(&capabilities());
     state.apply(conflict(2));

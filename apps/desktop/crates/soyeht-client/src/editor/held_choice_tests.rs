@@ -5,7 +5,7 @@ use super::{
     Because, EditorCommand, EditorEvent, Unsent,
     conflict_tests::{
         capabilities, changed_on_disk, choose, conflict, failed, file, in_conflict, keep_of, kept,
-        read_at, view,
+        read_at, read_refused, view,
     },
     delivery_tests::held_behind_a_conflict,
     tests::{doc, page_text, sent, writes, written},
@@ -71,15 +71,77 @@ fn using_the_disk_version_sends_nothing_held_and_drops_it_once_taken() {
 }
 
 #[test]
-fn a_disk_choice_that_is_refused_loses_nothing_that_was_held() {
+fn a_disk_choice_that_did_not_arrive_loses_nothing_that_was_held() {
+    let mut state = held();
+    let before = page_text(&state);
+    choose(&mut state, FileConflictChoice::Disk);
+    let effects = state.apply(failed(false));
+    assert!(sent(&effects).is_empty(), "{effects:?}");
+    assert!(has_unsent(&state));
+    assert_eq!(page_text(&state), before);
+    assert!(!view(&state).unwrap().sending);
+}
+
+#[test]
+fn a_disk_choice_refused_as_stale_shows_the_text_there_is_now() {
+    // The disk changed again, another window typed into the draft, or the conflict was ended.
+    for (revision, disk, conflicted) in [(2, 3, true), (3, 2, true), (3, 2, false)] {
+        let mut state = held();
+        choose(&mut state, FileConflictChoice::Disk);
+        let effects = state.apply(failed(true));
+        assert!(writes(&effects).is_empty(), "{effects:?}");
+        assert!(matches!(sent(&effects)[..], [EditorCommand::Read(_)]));
+        assert!(!has_unsent(&state));
+
+        let effects = state.apply(read_at(revision, disk, conflicted, "theirs"));
+        assert!(sent(&effects).is_empty(), "{effects:?}");
+        assert_eq!(page_text(&state), ["theirs"]);
+        assert_eq!(view(&state).is_some(), conflicted);
+        if let Some(shown) = view(&state) {
+            assert_eq!(shown.trouble, Some(EDITOR_CONFLICT_CHANGED));
+            let retry = choose(&mut state, FileConflictChoice::Disk);
+            let (disk, revision) = (disk.to_string(), revision.to_string());
+            let named = keep_of(FileConflictChoice::Disk, &disk, &revision);
+            assert_eq!(sent(&retry), [named]);
+        }
+    }
+}
+
+#[test]
+fn keys_typed_after_a_refused_disk_choice_go_into_the_text_there_is_now() {
     let mut state = held();
     choose(&mut state, FileConflictChoice::Disk);
+    state.editors.insert("e1", "!");
+    state.apply(failed(true));
+    // The text that held the dropped edits is not typed into, nor shown again on a reconnection.
+    assert!(sent(&state.editors.insert("e1", "?")).is_empty());
+    let effects = state.apply(read_at(2, 3, true, "mine"));
+    assert_eq!(writes(&effects).len(), 1);
+    assert_eq!(page_text(&state).concat().replace(['!', '?'], ""), "mine");
+
+    for lost in [read_refused(0), Event::Disconnected("gone".into())] {
+        let mut state = held();
+        choose(&mut state, FileConflictChoice::Disk);
+        state.apply(failed(true));
+        state.apply(lost);
+        assert!(file(&mut state).page.is_none());
+    }
+}
+
+#[test]
+fn a_failed_disk_choice_after_the_conflict_ended_discards_held_edits() {
+    let mut state = held();
+    choose(&mut state, FileConflictChoice::Disk);
+    state.apply(changed_on_disk(2));
     let effects = state.apply(failed(true));
     assert!(writes(&effects).is_empty(), "{effects:?}");
-    assert!(has_unsent(&state));
-    let shown = view(&state).unwrap();
-    assert!(!shown.sending);
-    assert_eq!(shown.trouble, Some(EDITOR_CONFLICT_CHANGED));
+    assert!(!has_unsent(&state));
+    assert!(
+        matches!(sent(&effects)[..], [EditorCommand::Read(_)]),
+        "{effects:?}"
+    );
+    state.apply(read_at(2, 2, false, "theirs"));
+    assert_eq!(page_text(&state), ["theirs"]);
 }
 
 #[test]
