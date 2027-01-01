@@ -29,6 +29,8 @@ struct Schedule {
     /// A wait the owner of the schedule asks for on top of the interval (a signed-out account
     /// is asked again later and later). Zero means none.
     hold_sec: u64,
+    /// A rate-limit wait returned by the provider on the last attempt. Zero means none.
+    retry_after_sec: u64,
 }
 
 #[derive(Debug, Default)]
@@ -70,7 +72,9 @@ impl RefreshPolicy {
             return true;
         };
         let wait = match schedule.network_failures {
-            0 => AUTO_INTERVAL.max(schedule.hold_sec),
+            0 => AUTO_INTERVAL
+                .max(schedule.hold_sec)
+                .max(schedule.retry_after_sec),
             failures => {
                 let step = usize::try_from(failures - 1).unwrap_or(usize::MAX);
                 NETWORK_RETRY_SEC[step.min(NETWORK_RETRY_SEC.len() - 1)]
@@ -112,6 +116,10 @@ impl RefreshPolicy {
             Some(TransientFailure::Network) => schedule.network_failures.saturating_add(1),
             Some(TransientFailure::RateLimited { .. }) | None => 0,
         };
+        schedule.retry_after_sec = match transient {
+            Some(TransientFailure::RateLimited { retry_after_sec }) => u64::from(*retry_after_sec),
+            _ => 0,
+        };
     }
 
     /// Makes the background schedule wait at least `seconds` after each attempt at `provider`,
@@ -140,6 +148,7 @@ impl RefreshPolicy {
                     last_manual_sec: None,
                     network_failures: 0,
                     hold_sec: 0,
+                    retry_after_sec: 0,
                 });
                 self.schedules.len() - 1
             }

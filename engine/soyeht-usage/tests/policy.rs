@@ -117,3 +117,30 @@ fn a_clock_that_goes_backwards_counts_as_due_and_marks_future_readings_stale() {
     assert_eq!(shown.for_display(940).state, UsageState::Ok);
     assert_eq!(shown.for_display(939).state, UsageState::Stale);
 }
+
+#[test]
+fn rate_limited_attempt_waits_for_retry_after_and_clears_on_other_outcomes() {
+    let mut policy = RefreshPolicy::default();
+    policy.record(
+        &CODEX,
+        1_000,
+        Some(&TransientFailure::RateLimited {
+            retry_after_sec: 900,
+        }),
+    );
+    assert!(!policy.automatic_due(&CODEX, 1_300, None));
+    assert!(!policy.automatic_due(&CODEX, 1_899, None));
+    assert!(policy.automatic_due(&CODEX, 1_900, None));
+
+    policy.record(&CODEX, 1_900, None);
+    assert!(!policy.automatic_due(&CODEX, 2_199, None));
+    assert!(policy.automatic_due(&CODEX, 2_200, None));
+
+    policy.record(
+        &CODEX,
+        2_200,
+        Some(&TransientFailure::RateLimited { retry_after_sec: 0 }),
+    );
+    assert!(!policy.automatic_due(&CODEX, 2_499, None));
+    assert!(policy.automatic_due(&CODEX, 2_500, None));
+}

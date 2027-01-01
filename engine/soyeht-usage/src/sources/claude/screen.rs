@@ -3,8 +3,7 @@
 use super::super::{Failure, ParsedReading, percent_window};
 use super::{SESSION_LABEL, WEEKLY_LABEL};
 use chrono::{
-    DateTime, Datelike, Duration as Days, Local, NaiveDate, NaiveDateTime, NaiveTime,
-    SecondsFormat, TimeZone, Utc,
+    DateTime, Datelike, Duration as Days, Local, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc,
 };
 
 pub(crate) enum ScreenOutcome {
@@ -15,6 +14,7 @@ pub(crate) enum ScreenOutcome {
 const PERCENT_LOOKAHEAD: usize = 12;
 const RESET_LOOKAHEAD: usize = 14;
 const INSIGHTS_MARKER: &str = "what'scontributingtoyourlimitsusage?";
+const SECTION_HEADINGS: [&str; 3] = ["currentsession", "currentweek", "extrausage"];
 
 /// Lowercase without whitespace, the form every marker is matched in.
 pub(crate) fn normalized(text: &str) -> String {
@@ -42,16 +42,23 @@ fn waits_for_a_person(normalized_screen: &str) -> bool {
         .any(|marker| normalized_screen.contains(marker))
 }
 
-/// The panel has a session line with a percentage, or the screen shows an error or a signed-out
-/// session, so the driver can stop.
+/// The panel has a session or weekly line with a percentage, or the screen shows an error or a
+/// signed-out session, so the driver can stop.
 pub(crate) fn usage_ready(normalized_screen: &str) -> bool {
     if normalized_screen.contains("failedtoloadusagedata") {
         return true;
     }
-    match normalized_screen.find("currentsession") {
-        Some(at) => normalized_screen[at..].contains('%'),
-        None => signed_out(normalized_screen),
+    let has_percent = |heading| {
+        normalized_screen
+            .find(heading)
+            .is_some_and(|at| normalized_screen[at..].contains('%'))
+    };
+    if has_percent("currentsession") || has_percent("currentweek(allmodels)") {
+        return true;
     }
+    !normalized_screen.contains("currentsession")
+        && !normalized_screen.contains("currentweek(allmodels)")
+        && signed_out(normalized_screen)
 }
 
 pub(crate) fn signed_out(normalized_screen: &str) -> bool {
@@ -139,14 +146,23 @@ fn labelled_window(
     let row = lines
         .iter()
         .position(|line| normalized(line).contains(label))?;
-    let percent = lines
+    let end = lines[row + 1..]
         .iter()
-        .skip(row)
+        .position(|line| {
+            let norm = normalized(line);
+            SECTION_HEADINGS
+                .iter()
+                .any(|heading| norm.contains(heading))
+        })
+        .map_or(lines.len(), |offset| row + 1 + offset);
+    let section = &lines[row..end];
+    let percent = section
+        .iter()
         .take(PERCENT_LOOKAHEAD)
         .find_map(|line| used_percent(line))?;
-    let reset = lines
+    let reset = section
         .iter()
-        .skip(row + 1)
+        .skip(1)
         .take(RESET_LOOKAHEAD)
         .find_map(|line| reset_text(line))
         .and_then(|text| reset_time(&text, now_sec));
@@ -166,9 +182,10 @@ fn used_percent(line: &str) -> Option<f64> {
         .rev()
         .collect();
     let value: f64 = digits.parse().ok()?;
-    if !(0.0..=100.0).contains(&value) {
+    if !value.is_finite() || value < 0.0 {
         return None;
     }
+    let value = value.min(100.0);
     let lower = line.to_lowercase();
     if ["left", "remaining", "available"]
         .iter()
@@ -190,15 +207,15 @@ fn reset_text(line: &str) -> Option<String> {
 }
 
 /// "3pm", "3:30pm", "15:00", "Oct 7, 2:59pm" or "Oct 7, 2026, 2:59pm", with an optional
-/// "(Area/City)" suffix, in the local time zone; the next such moment after `now`.
+/// "(Area/City)" or "(UTC)"/"(GMT)" suffix; the next such moment after `now`.
 pub(crate) fn reset_time(text: &str, now_sec: u64) -> Option<String> {
-    let text = text.split('(').next().unwrap_or(text).trim();
+    let (text, zone) = match text.split_once('(') {
+        Some((head, tail)) => (head.trim(), tail.split(')').next().map(str::trim)),
+        None => (text.trim(), None),
+    };
     // "Oct 7 at 12:59pm" and "Oct 7, 12:59pm" are the same moment.
     let text = text.trim_start_matches("at ").replace(" at ", ", ");
     let text = text.trim();
-    let now = Local
-        .timestamp_opt(i64::try_from(now_sec).ok()?, 0)
-        .single()?;
     let (date_part, time_part) = match text.rfind([',', ' ']) {
         Some(split) if text[..split].chars().any(char::is_alphabetic) => (
             Some(text[..split].trim().trim_end_matches(',')),
@@ -207,12 +224,45 @@ pub(crate) fn reset_time(text: &str, now_sec: u64) -> Option<String> {
         _ => (None, text),
     };
     let time = clock(time_part)?;
+    let now_sec = i64::try_from(now_sec).ok()?;
+    let resolved = if is_utc(zone) {
+        resolve_in_zone(&Utc, date_part, time, now_sec)?
+    } else {
+        resolve_in_zone(&Local, date_part, time, now_sec)?
+    };
+    Some(resolved.to_rfc3339_opts(SecondsFormat::Secs, true))
+}
+
+fn is_utc(zone: Option<&str>) -> bool {
+    zone.is_some_and(|zone| {
+        matches!(
+            zone.to_ascii_lowercase().as_str(),
+            "utc" | "gmt" | "etc/utc" | "etc/gmt"
+        )
+    })
+}
+
+fn resolve_in_zone<Z: TimeZone>(
+    zone: &Z,
+    date_part: Option<&str>,
+    time: NaiveTime,
+    now_sec: i64,
+) -> Option<DateTime<Utc>>
+where
+    Z::Offset: Copy,
+{
+    let now = zone.timestamp_opt(now_sec, 0).single()?;
+    // The hour a change to summer time skips is read as the one after it.
+    let at = |naive| {
+        let pick = |dt| zone.from_local_datetime(&dt).earliest();
+        pick(naive).or_else(|| pick(naive + Days::hours(1)))
+    };
     let resolved = match date_part {
         None => {
             let today = now.date_naive().and_time(time);
-            let candidate = local(today)?;
+            let candidate = at(today)?;
             if candidate <= now {
-                local(today + Days::days(1))?
+                at(today + Days::days(1))?
             } else {
                 candidate
             }
@@ -227,25 +277,15 @@ pub(crate) fn reset_time(text: &str, now_sec: u64) -> Option<String> {
             let year = year.unwrap_or_else(|| now.year());
             let date =
                 NaiveDate::parse_from_str(&format!("{month_day} {year}"), "%b %d %Y").ok()?;
-            let candidate = local(date.and_time(time))?;
+            let candidate = at(date.and_time(time))?;
             if candidate + Days::days(1) < now {
-                local(date.with_year(year + 1)?.and_time(time))?
+                at(date.with_year(year + 1)?.and_time(time))?
             } else {
                 candidate
             }
         }
     };
-    Some(
-        resolved
-            .with_timezone(&Utc)
-            .to_rfc3339_opts(SecondsFormat::Secs, true),
-    )
-}
-
-fn local(naive: NaiveDateTime) -> Option<DateTime<Local>> {
-    // The hour a change to summer time skips is read as the one after it.
-    let at = |naive| Local.from_local_datetime(&naive).earliest();
-    at(naive).or_else(|| at(naive + Days::hours(1)))
+    Some(resolved.with_timezone(&Utc))
 }
 
 fn clock(text: &str) -> Option<NaiveTime> {
@@ -352,5 +392,50 @@ mod tests {
     fn readiness_needs_a_session_percentage() {
         assert!(!usage_ready(&normalized("Current session\nLoading usage…")));
         assert!(usage_ready(&normalized("Current session\n██ 3% used")));
+        assert!(!usage_ready(&normalized(
+            "Current week (all models)\nLoading usage…"
+        )));
+        assert!(usage_ready(&normalized(
+            "Current week (all models)\n██ 29% used"
+        )));
+    }
+
+    #[test]
+    fn cli_usage_reset_times_honor_utc_and_gmt_zones() {
+        assert_eq!(
+            reset_time("3pm (UTC)", 0).as_deref(),
+            Some("1970-01-01T15:00:00Z")
+        );
+        assert_eq!(
+            reset_time("3pm (GMT)", 0).as_deref(),
+            Some("1970-01-01T15:00:00Z")
+        );
+        assert_eq!(
+            reset_time("Oct 7, 2:59pm (UTC)", 0).as_deref(),
+            Some("1970-10-07T14:59:00Z")
+        );
+    }
+
+    #[test]
+    fn cli_usage_sections_stop_at_next_heading_and_clamp_over_hundred() {
+        let week = "Current week (all models)\n██ 29% used\nResets Oct 7, 2:59pm (UTC)\n";
+        let idle = format!("Settings: Usage\nCurrent session\n0% used\n\n{week}");
+        let ScreenOutcome::Reading(reading) = parse(&idle, 0) else {
+            panic!("idle panel did not parse");
+        };
+        let session = reading.primary.unwrap();
+        assert_eq!(session.used, 0.0);
+        assert!(session.resets_at.is_empty(), "got {}", session.resets_at);
+        let weekly = reading.secondary.unwrap();
+        assert_eq!(weekly.used, 0.29);
+        assert_eq!(weekly.resets_at, "1970-10-07T14:59:00Z");
+
+        assert_eq!(used_percent("  ███ 105% used"), Some(100.0));
+        let over = format!("Settings: Usage\nCurrent session\n105% used\nResets 3pm (UTC)\n{week}");
+        let ScreenOutcome::Reading(reading) = parse(&over, 0) else {
+            panic!("over-100 panel did not parse");
+        };
+        assert_eq!(reading.primary.unwrap().used, 1.0);
+        assert_eq!(reading.secondary.unwrap().used, 0.29);
     }
 }
