@@ -118,6 +118,13 @@
       }
     }
 
+    private func blockedByOtherCopy() -> Bool {
+      guard let process = otherCopy() else { return false }
+      clientLogger.notice("mac.uninstall_other_copy")
+      phase = .otherCopy(process)
+      return true
+    }
+
     /// The person answered: the command line is started, and the app quits once it has. A deletion
     /// of the data first runs `leaving`, which takes this computer off the paired machines: only
     /// once the uninstall is under way, so a refused one changes nothing.
@@ -125,14 +132,14 @@
       deletingData: Bool, leaving: @MainActor () async -> Void = {}
     ) async {
       guard let command, phase != .idle, phase != .working else { return }
-      if let process = otherCopy() {
-        clientLogger.notice("mac.uninstall_other_copy")
-        phase = .otherCopy(process)
-        return
-      }
+      if blockedByOtherCopy() { return }
       phase = .working
       guard await rule?.mayEnd() ?? true else {
         phase = .asking
+        return
+      }
+      if blockedByOtherCopy() {
+        rule?.stays()
         return
       }
       do {

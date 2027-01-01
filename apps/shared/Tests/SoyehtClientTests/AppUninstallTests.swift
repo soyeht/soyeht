@@ -154,6 +154,31 @@
     #expect(quits.count == 1)
   }
 
+  @MainActor @Test func aCopyOpenedWhileAnsweringStopsTheUninstallAndKeepsTheQuitRule()
+    async throws
+  {
+    let engine = try await FakeFileEngine.typedOffline()
+    let (runner, quits, answers, copies) = (ScriptedUninstall(), Quits(), Answers(), Copies())
+    copies.running = nil
+    var left = 0
+    let rule = QuitRule(
+      clients: { [engine.client] }, bound: .milliseconds(20),
+      ask: { _ in
+        copies.running = 999
+        answers.asked += 1
+        return .confirm
+      })
+    let uninstall = flow(runner, quits, otherCopy: { copies.running }, rule: rule)
+    uninstall.ask()
+
+    await uninstall.uninstall(deletingData: true, leaving: { left += 1 })
+    #expect(runner.asked.isEmpty && quits.count == 0 && left == 0)
+    #expect(uninstall.message == "\(ClientPolicy.uninstallOtherWindow) 999")
+    try #require(rule.quitRequested { answers.replies.append($0) } == .later)
+    try await waitUntil { answers.replies == [true] }
+    #expect(answers.asked == 2)
+  }
+
   @MainActor @Test func theTerminalsAndAgentsStillRunningAreCounted() {
     func pane(_ id: String, _ mode: PaneMode, exitCode: Int64? = nil) -> Pane {
       Pane(
