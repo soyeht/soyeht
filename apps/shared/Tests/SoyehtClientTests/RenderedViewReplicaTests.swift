@@ -362,3 +362,36 @@ private typealias Fixture = RenderedViewFixture
   replica.finishMessage("s", .waiting)
   #expect(replica.message(of: "s")?.state == .refused(.givenUp))
 }
+
+@MainActor @Test func forgettingAPaneKeepsInFlightAnswersUntilRemoved() throws {
+  let (replica, owner) = shown()
+  var ask = Fixture.item("q1", seq: 1, kind: .permission_request, text: nil)
+  ask.tool = ToolCall(
+    toolCallId: "q1", title: "ls", kind: "Bash", status: .pending, locations: [])
+  ask.options = [
+    PermissionOption(optionId: "1", kind: .allow_once, name: "Yes"),
+    PermissionOption(optionId: "2", kind: .reject_once, name: "No"),
+  ]
+  _ = try replica.apply(Fixture.page(items: [ask]))
+  #expect(replica.beginAnswer("p", itemId: "q1", optionId: "1"))
+  #expect(replica.answer(to: "q1", of: "p") == .sending)
+
+  #expect(replica.detach(owner, paneId: "p"))
+  #expect(replica.answer(to: "q1", of: "p") == .sending)
+  #expect(replica.attach(owner, paneId: "p"))
+  _ = try replica.apply(Fixture.page(items: [ask]))
+  #expect(!replica.beginAnswer("p", itemId: "q1", optionId: "2"))
+  replica.finishAnswer("p", itemId: "q1", .failed)
+  #expect(replica.answer(to: "q1", of: "p") == .failed)
+
+  #expect(replica.beginAnswer("p", itemId: "q1", optionId: "2"))
+  replica.finishAnswer("p", itemId: "q1", .answered)
+  #expect(replica.detach(owner, paneId: "p"))
+  #expect(replica.answer(to: "q1", of: "p") == nil)
+
+  #expect(replica.attach(owner, paneId: "p"))
+  _ = try replica.apply(Fixture.page(items: [ask]))
+  #expect(replica.beginAnswer("p", itemId: "q1", optionId: "1"))
+  replica.remove("p")
+  #expect(replica.answer(to: "q1", of: "p") == nil)
+}
