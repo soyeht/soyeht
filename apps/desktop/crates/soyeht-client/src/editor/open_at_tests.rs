@@ -81,6 +81,33 @@ fn a_column_past_the_end_of_its_line_puts_the_caret_at_the_end_of_the_line() {
 }
 
 #[test]
+fn a_jump_target_survives_a_revision_update_before_the_open_reply() {
+    let mut state = State::default();
+    state.apply(Event::Connected(snapshot(
+        vec![pane("e9", "w", "editor")],
+        vec![doc("main", "e9", 1, 600, false)],
+    )));
+    let target = TextPosition {
+        line: 500,
+        column: 4,
+    };
+    state.editor_open_at("w", "src/main.rs", target.clone());
+    state.apply(saved("main", "e9", 2, 600));
+    let mut reply = opened_at(1, &["old", "world", "again"]);
+    reply.file.line_count = 600;
+    reply.viewport.file.line_count = 600;
+    state.apply(Event::Editor(super::EditorEvent::Opened(reply)));
+    let file = state.editors.file_of_pane("e9").unwrap();
+    assert!(file.page.is_none() && file.is_landing());
+    let texts: Vec<&str> = (0..501).map(|_| "hello world").collect();
+    state.apply(super::tests::read("main", "e9", 2, 0, &texts, 600));
+    assert_eq!(
+        state.editors.file_of_pane("e9").unwrap().selection.head,
+        target
+    );
+}
+
+#[test]
 fn a_line_past_the_end_of_the_file_puts_the_caret_on_its_last_line() {
     let at = caret_after_asking_for(TextPosition {
         line: 9998,

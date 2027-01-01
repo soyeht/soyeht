@@ -444,7 +444,8 @@ impl EditorFile {
     /// loaded does not.
     pub fn place(&mut self, target: Selection) -> Vec<Effect> {
         let Some(page) = self.page.as_ref() else {
-            return Vec::new();
+            let start = self.wait_for(target);
+            return self.read(start);
         };
         if page.holds(target.head.line) {
             self.selection = clamped(page, &target);
