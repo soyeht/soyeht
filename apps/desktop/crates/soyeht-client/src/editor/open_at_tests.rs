@@ -3,28 +3,36 @@
 use super::{
     commands::EditorCommand,
     selection::Selection,
-    tests::{doc, snapshot},
+    tests::{doc, saved, sent, snapshot},
 };
 use crate::{Command, Effect, Event, State, testing::pane};
 use serde_json::json;
 use soyeht_protocol::TextPosition;
 
-/// The engine's answer to opening `src/main.rs`, shown from its first line.
-fn opened() -> Box<soyeht_protocol::FileOpenResult> {
-    let lines: Vec<_> = ["hello", "world", "again"]
+/// The engine's answer to opening `src/main.rs`, shown from its first line at `revision`.
+fn opened_at(revision: u64, texts: &[&str]) -> Box<soyeht_protocol::FileOpenResult> {
+    let lines: Vec<_> = texts
         .iter()
         .enumerate()
         .map(|(line, text)| json!({"line": line, "text": text, "highlights": []}))
         .collect();
-    let file = doc("main", "e9", 1, 3, false);
+    let file = doc("main", "e9", revision, texts.len() as u32, false);
     Box::new(
         serde_json::from_value(json!({
             "file": file,
             "pane": serde_json::to_value(pane("e9", "w", "editor")).unwrap(),
-            "viewport": {"file": file, "source": "buffer", "fromLine": 0, "toLine": 3, "lines": lines}
+            "viewport": {
+                "file": file, "source": "buffer", "fromLine": 0, "toLine": texts.len(),
+                "lines": lines
+            }
         }))
         .unwrap(),
     )
+}
+
+/// The engine's answer to opening `src/main.rs`, shown from its first line.
+fn opened() -> Box<soyeht_protocol::FileOpenResult> {
+    opened_at(1, &["hello", "world", "again"])
 }
 
 #[test]
@@ -96,4 +104,28 @@ fn a_place_asked_for_before_the_connection_was_lost_is_forgotten() {
         .head
         .clone();
     assert_eq!(caret, TextPosition { line: 0, column: 0 });
+}
+
+#[test]
+fn a_stale_open_reply_does_not_roll_back_a_newer_revision() {
+    let mut state = State::default();
+    state.apply(Event::Connected(snapshot(
+        vec![pane("e9", "w", "editor")],
+        vec![doc("main", "e9", 1, 3, false)],
+    )));
+    // An event advances the file to revision 2 before the revision 1 open reply arrives.
+    state.apply(saved("main", "e9", 2, 3));
+    let effects = state.apply(Event::Editor(super::EditorEvent::Opened(opened_at(
+        1,
+        &["old", "world", "again"],
+    ))));
+    let file = state.editors.file_of_pane("e9").unwrap();
+    assert_eq!(file.doc.revision, "2");
+    assert!(file.page.is_none());
+    assert!(
+        sent(&effects)
+            .iter()
+            .any(|command| matches!(command, EditorCommand::Read(_))),
+        "{effects:?}"
+    );
 }

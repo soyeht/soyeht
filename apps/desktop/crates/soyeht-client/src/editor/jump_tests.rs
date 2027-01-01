@@ -253,3 +253,27 @@ fn an_undo_that_changed_nothing_lets_the_keys_that_waited_go() {
     assert_eq!(writes(&answered).len(), 1);
     assert_eq!(page_text(&state), ["aone"]);
 }
+
+#[test]
+fn a_page_asked_for_before_a_jump_is_not_shown_after_it() {
+    let mut state = open_long_file();
+    let scroll_start = read_start(&state.editors.show("e1", 50_000, 30));
+    let jump_start = read_start(&state.editors.motion("e1", Motion::DocumentEnd, false));
+    state.apply(long_page(jump_start, 100_000, 1));
+    let shown = |state: &State| {
+        let file = state.editors.file_of_pane("e1").unwrap();
+        (
+            file.page.as_ref().unwrap().from_line,
+            file.doc.revision.clone(),
+        )
+    };
+    let late = state.apply(long_page(scroll_start, scroll_start + 300, 1));
+    assert!(late.is_empty(), "{late:?}");
+    assert_eq!(shown(&state), (jump_start, "1".into()));
+    assert_eq!(caret(&state).line, 99_999);
+
+    // It still tells of a newer text, for which the page shown is read again.
+    let newer = state.apply(long_page(scroll_start, scroll_start + 300, 2));
+    assert_eq!(shown(&state), (jump_start, "2".into()));
+    assert_eq!(read_start(&newer), jump_start);
+}

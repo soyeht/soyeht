@@ -299,6 +299,14 @@ impl EditorFile {
     /// Takes a page the engine sent. A page that arrives while edits are on their way is older
     /// than the page and is dropped; it is read again when they have arrived.
     pub fn install(&mut self, result: &FileReadResult, asked: u32) -> Vec<Effect> {
+        // With a page loaded, only the page asked for last, or a newer copy of the one loaded, is
+        // taken: a page asked for before it would put the view back where it was.
+        let expected = self
+            .reading
+            .or_else(|| self.page.as_ref().map(|page| page.from_line));
+        if self.page.is_some() && expected != Some(result.from_line) {
+            return self.heard_of(result);
+        }
         // Only the page being waited for ends the wait: another one that arrives first leaves the
         // read that is outstanding to be waited for, and to fail.
         if self.reading == Some(result.from_line) {
@@ -362,9 +370,33 @@ impl EditorFile {
         effects
     }
 
+    /// Takes what a page that is not shown says of the file: how a save ended, and a newer text,
+    /// for which the page on screen is read again unless a read is on its way.
+    fn heard_of(&mut self, result: &FileReadResult) -> Vec<Effect> {
+        if self.has_unsent() {
+            return self.reload();
+        }
+        if !at_least(&result.file.revision, &self.doc.revision)
+            || !at_least(&result.file.disk_revision, &self.doc.disk_revision)
+        {
+            return Vec::new();
+        }
+        let behind = self.doc.disk_revision != result.file.disk_revision
+            || self
+                .page
+                .as_ref()
+                .is_some_and(|page| page.revision != result.file.revision);
+        self.adopt_doc(result.file.clone());
+        self.save_status.read(result);
+        self.lines = self.doc.line_count;
+        if behind && self.reading.is_none() {
+            return self.reload();
+        }
+        Vec::new()
+    }
+
     /// Opens the file from the answer to `file.open`, with the caret where it was.
-    pub fn opened(&mut self, doc: &FileDocument, viewport: &FileReadResult) -> Vec<Effect> {
-        self.adopt_doc(doc.clone());
+    pub fn opened(&mut self, viewport: &FileReadResult) -> Vec<Effect> {
         // The engine's first page of a file is a short one by choice.
         self.install(
             viewport,

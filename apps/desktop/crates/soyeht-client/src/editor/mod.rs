@@ -417,7 +417,7 @@ impl Editors {
                     .files
                     .entry(opened.file.file_id.clone())
                     .or_insert_with(|| EditorFile::new(opened.file.clone(), offered));
-                let mut effects = file.opened(&opened.file, &opened.viewport);
+                let mut effects = file.opened(&opened.viewport);
                 if let Some(at) = jump {
                     effects.extend(file.place(Selection::caret(at)));
                 }
