@@ -169,7 +169,8 @@ fn device_pair_start(
         }
         // The new window is good whatever happens here: a request that could not be denied
         // still ends with its window's ten minutes.
-        if let Err(error) = deny_evicted_windows(core, connection, &code, &evicted, now) {
+        let scope = format!("pair-evicted:{code}");
+        if let Err(error) = deny_closed_windows(core, Some(connection), &scope, &evicted, now) {
             log::failure("engine.pairing_evicted_not_denied", &error);
         }
     }
@@ -360,22 +361,23 @@ fn other_window_requests(
     Ok(refused)
 }
 
-/// Marks undecided requests on evicted windows denied and tells their devices and owning window.
-fn deny_evicted_windows(
+/// Marks undecided requests on closed windows denied, forgets their codes, and tells their
+/// waiting devices (and owning window, when still connected).
+pub(super) fn deny_closed_windows(
     core: &mut Core,
-    connection: &str,
-    new_code: &str,
-    evicted: &[String],
+    owner: Option<&str>,
+    scope: &str,
+    closed: &[String],
     now: i64,
 ) -> Result<()> {
-    if evicted.is_empty() {
+    if closed.is_empty() {
         return Ok(());
     }
     let active: Vec<Pending> =
         StorePort::active_pair_requests(&core.store, now).map_err(errors::storage)?;
     let mut denied = Vec::new();
     for mut request in active {
-        if evicted.iter().any(|window| window == &request.code) && request.approved.is_none() {
+        if closed.iter().any(|window| window == &request.code) && request.approved.is_none() {
             request.approved = Some(false);
             denied.push(request);
         }
@@ -383,8 +385,7 @@ fn deny_evicted_windows(
     if denied.is_empty() {
         return Ok(());
     }
-    let scope = format!("pair-evicted:{new_code}");
-    StorePort::mutate(&mut core.store, &scope, "denied", "denied", |tx| {
+    StorePort::mutate(&mut core.store, scope, "denied", "denied", |tx| {
         for request in &denied {
             tx.update_pair_request(&request.id, request)?;
         }
@@ -395,7 +396,9 @@ fn deny_evicted_windows(
         core.pairing.codes.forget(&request.id);
         if request.proved {
             core.send_pair_result_to_devices(request, None)?;
-            core.send_pair_result(connection, request)?;
+            if let Some(connection) = owner {
+                core.send_pair_result(connection, request)?;
+            }
         }
     }
     Ok(())

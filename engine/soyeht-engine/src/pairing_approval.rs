@@ -277,8 +277,17 @@ impl Windows {
             .map(|bound| bound.connection.as_str())
     }
 
-    pub(crate) fn release(&mut self, connection: &str) {
-        self.bound.retain(|_, bound| bound.connection != connection);
+    pub(crate) fn release(&mut self, connection: &str) -> Vec<String> {
+        let released: Vec<String> = self
+            .bound
+            .iter()
+            .filter(|(_, bound)| bound.connection == connection)
+            .map(|(window, _)| window.clone())
+            .collect();
+        for window in &released {
+            self.bound.remove(window);
+        }
+        released
     }
 }
 
@@ -581,7 +590,10 @@ mod tests {
             assert!(windows.is_bound_to(kept, "app"), "{kept}");
         }
         assert!(windows.is_bound_to("other-window", "another"));
-        windows.release("app");
+        assert_eq!(
+            windows.release("app"),
+            vec!["window-1", "window-2", "window-3", "window-4"]
+        );
         assert!(!windows.is_bound("window-4"));
         assert!(windows.is_bound("other-window"));
     }

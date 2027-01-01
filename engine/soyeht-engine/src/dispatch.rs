@@ -113,7 +113,13 @@ impl Core {
         let web_result = self.disconnect_web_host(id);
         let gone = self.clients.remove(id);
         crate::pane_size::device_left(self, gone.as_ref());
-        self.pairing.windows.release(id);
+        let released = self.pairing.windows.release(id);
+        if self.approval().asks_for_code() && !released.is_empty() {
+            let scope = format!("pair-disconnected:{id}");
+            if let Err(error) = self.deny_closed_windows(&scope, &released) {
+                soyeht_platform::log::failure("engine.pairing_disconnected_not_denied", &error);
+            }
+        }
         self.agents.forget_connection(id);
         self.language_waiters.retain(|_, waiters| {
             waiters.retain(|waiter| waiter.connection != id);

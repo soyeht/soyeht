@@ -215,6 +215,11 @@ impl Core {
         devices::device_request(self, connection, method, params)
     }
 
+    pub(crate) fn deny_closed_windows(&mut self, scope: &str, closed: &[String]) -> Result<()> {
+        let now = self.now_unix();
+        devices::deny_closed_windows(self, None, scope, closed, now)
+    }
+
     pub(crate) fn pending_pair(&self, id: &str) -> Result<Pending> {
         active_pending(&self.store, self.clock.as_ref(), id)
     }
