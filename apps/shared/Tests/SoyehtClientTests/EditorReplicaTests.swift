@@ -409,6 +409,7 @@ private func textRange() -> TextRange {
     start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 3))
   let wFmt = try await client.formatWritingDocument(fileId: "file-1", range: line0, kind: .bold)
   #expect(wFmt.file.revision == "6")
+  client.drewWritingPage("file-1", revision: 6)
   let wVar = try await client.selectWritingVariant(fileId: "file-1", lineId: "l1", variantId: "v1")
   #expect(wVar.document.file.revision == "7")
   let wBeat = try await client.putWritingBeat(
