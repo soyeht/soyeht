@@ -77,7 +77,9 @@ struct EditorStatusBar: View {
     guard let viewport = view.viewport else { return "LF" }
     let caret = selectedPosition?.line ?? viewport.fromLine
     let line = Int(caret > viewport.fromLine ? caret - viewport.fromLine : 0)
-    let ending = EditorEditing.lineEnding(lines: viewport.lines.map(\.text), line: line)
+    let ending = EditorEditing.lineEnding(
+      lines: viewport.lines.map(\.text), line: line,
+      endsFile: viewport.toLine >= viewport.file.lineCount)
     return ending == "\r\n" ? "CRLF" : "LF"
   }
 

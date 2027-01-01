@@ -32,7 +32,7 @@ public enum EditorEditing {
 
   public static func insertionPlan(
     text: String, viewportStartLine: UInt32, ranges: [NSRange], inserted: String,
-    language: EditorLanguage
+    language: EditorLanguage, endsFile: Bool = false
   ) -> EditorInputPlan? {
     let source = text as NSString
     guard let ordered = validRanges(ranges, length: source.length) else { return nil }
@@ -54,7 +54,8 @@ public enum EditorEditing {
         let indent = indentation(at: range.location, in: source)
         let lineIndex =
           source.substring(to: range.location).components(separatedBy: "\n").count - 1
-        let ending = lineEnding(lines: text.components(separatedBy: "\n"), line: lineIndex)
+        let ending = lineEnding(
+          lines: text.components(separatedBy: "\n"), line: lineIndex, endsFile: endsFile)
         let extra =
           linePrefix(at: range.location, in: source).trimmingCharacters(in: .whitespaces)
             .last.map { ClientPolicy.editorIndentOpeners.contains($0) } == true
@@ -89,8 +90,12 @@ public enum EditorEditing {
   /// The line break the file's lines have: the one of line `line`, or for the last line of the
   /// page, which may be the last of the file and then has none, the one of the line before.
   /// `lines` are the page's lines split at "\n", so a line that ends with "\r\n" keeps its "\r".
-  public static func lineEnding(lines: [String], line: Int) -> String {
-    let crlf = { (index: Int) in lines.indices.contains(index) && lines[index].hasSuffix("\r") }
+  /// When `endsFile` is true, the last line has no "\n", so a trailing "\r" there is bare.
+  public static func lineEnding(lines: [String], line: Int, endsFile: Bool = false) -> String {
+    let crlf = { (index: Int) in
+      lines.indices.contains(index) && (!endsFile || index + 1 < lines.count)
+        && lines[index].hasSuffix("\r")
+    }
     return crlf(line) || (line == lines.count - 1 && crlf(line - 1)) ? "\r\n" : "\n"
   }
 
