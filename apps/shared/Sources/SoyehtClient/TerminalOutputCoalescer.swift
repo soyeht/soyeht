@@ -2,9 +2,11 @@ import Foundation
 import SoyehtProtocol
 
 /// What a terminal receives for one display frame: the bytes that arrived since the last frame,
-/// joined, and whether they start on a screen that is replayed from its beginning.
+/// joined, whether they start on a screen replayed from its beginning, and whether they arrived
+/// during a replay.
 struct TerminalOutputBatch: Equatable {
   var reset: Bool
+  var isReplay: Bool = false
   var bytes: [UInt8]
 }
 
@@ -63,12 +65,12 @@ final class TerminalOutputCoalescer {
     interactiveUntil = now().advanced(by: .milliseconds(ClientPolicy.terminalInteractiveWindowMs))
   }
 
-  /// Keeps a chunk for the next frame, after the chunks that came before it. A `reset` starts
-  /// a new batch, since the screen is replayed from its beginning there.
-  func enqueue(_ bytes: Data, reset: Bool) {
+  /// Keeps a chunk for the next frame, after the chunks that came before it. A `reset` or a
+  /// change in `isReplay` starts a new batch, so replayed and live bytes are never fed together.
+  func enqueue(_ bytes: Data, reset: Bool, isReplay: Bool = false) {
     chunks += 1
-    if reset || batches.isEmpty {
-      batches.append(TerminalOutputBatch(reset: reset, bytes: Array(bytes)))
+    if reset || batches.isEmpty || batches[batches.count - 1].isReplay != isReplay {
+      batches.append(TerminalOutputBatch(reset: reset, isReplay: isReplay, bytes: Array(bytes)))
     } else {
       batches[batches.count - 1].bytes.append(contentsOf: bytes)
     }

@@ -4,6 +4,10 @@ import Testing
 
 @testable import SoyehtClient
 
+#if os(macOS)
+  import AppKit
+#endif
+
 /// A frame clock the test advances by hand: the coalescer asks for one tick, the test runs it.
 @MainActor private final class Frames {
   var waiting: [@MainActor () -> Void] = []
@@ -82,6 +86,22 @@ import Testing
       TerminalOutputBatch(reset: false, bytes: [1]),
       TerminalOutputBatch(reset: true, bytes: [2, 3]),
       TerminalOutputBatch(reset: true, bytes: [4]),
+    ])
+}
+
+@MainActor @Test func replayAndLiveChunksStayInSeparateBatchesInOrder() {
+  let (frames, screen, output) = rig()
+
+  output.enqueue(Data([1]), reset: true, isReplay: true)
+  output.enqueue(Data([2]), reset: false, isReplay: true)
+  output.enqueue(Data([3]), reset: false, isReplay: false)
+  output.enqueue(Data([4]), reset: false, isReplay: false)
+  frames.tick()
+
+  #expect(
+    screen.batches == [
+      TerminalOutputBatch(reset: true, isReplay: true, bytes: [1, 2]),
+      TerminalOutputBatch(reset: false, isReplay: false, bytes: [3, 4]),
     ])
 }
 
@@ -201,3 +221,29 @@ import Testing
   client.terminalStreams.remove("a")
   #expect(client.gapText(for: "a") == nil)
 }
+
+#if os(macOS)
+  @MainActor @Test func coalescedSameSizeReplaySuppressesBellAndCopyAfterReplayDone() throws {
+    let client = EngineClient(socket: "/tmp/sn-coalesced-replay/engine.sock")
+    try startReplay(client, "p")
+    let surface = TerminalSurface(font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular))
+    var copied: [String] = []
+    var bells = 0
+    let host = TerminalHost(
+      client: client, paneId: "p", acceptsInput: true,
+      ringBell: { bells += 1 }, writeClipboard: { text, _ in copied.append(text) })
+    surface.terminalDelegate = host
+    try withExtendedLifetime(host) {
+      surface.receive(
+        Data("\u{1b}]52;c;b2xk\u{07}\u{07}".utf8), reset: true,
+        isReplay: client.terminalStreams.isReplaying("p"))
+      _ = try client.terminalStreams.finish(
+        StreamReplayDoneEvent(streamId: "stream-p", nextOffset: "0"))
+      surface.receive(
+        Data("\u{1b}]52;c;bmV3\u{07}\u{07}".utf8), reset: false,
+        isReplay: client.terminalStreams.isReplaying("p"))
+      surface.flushOutput()
+      #expect(copied == ["new"] && bells == 1)
+    }
+  }
+#endif
