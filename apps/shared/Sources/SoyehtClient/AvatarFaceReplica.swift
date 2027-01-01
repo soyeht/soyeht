@@ -15,6 +15,8 @@ public final class AvatarFaceReplica: ClientReplica {
   public private(set) var models: AvatarModelsStatus?
   /// The last step of an install that runs.
   private(set) var modelStep: AvatarBuildStep?
+  @ObservationIgnored private var providersVersion: UInt64 = 0
+  @ObservationIgnored private var modelsVersion: UInt64 = 0
 
   /// Reads the catalogue and the models from an engine that offers `avatars`. An older engine
   /// that does not know the calls leaves the screen without a face section's actions.
@@ -25,11 +27,20 @@ public final class AvatarFaceReplica: ClientReplica {
 
   func refresh(through client: EngineClient) async {
     do {
-      providers = try await client.request(.avatarProviders, .encoded(AvatarProvidersParams()))
+      let providersAt = providersVersion
+      let fetched = try await client.request(.avatarProviders, .encoded(AvatarProvidersParams()))
         .decoded(AvatarProvidersResult.self).providers
-      apply(
-        try await client.request(.avatarModelsStatus, .encoded(AvatarModelsStatusParams()))
-          .decoded(AvatarModelsStatus.self))
+      if providersVersion == providersAt {
+        providers = fetched
+        providersVersion &+= 1
+      }
+      let modelsAt = modelsVersion
+      let status = try await client.request(
+        .avatarModelsStatus, .encoded(AvatarModelsStatusParams())
+      ).decoded(AvatarModelsStatus.self)
+      if modelsVersion == modelsAt {
+        apply(status)
+      }
     } catch {
       ClientDiagnostics.reportOnce("avatar_face_not_read", key: "load", error: error)
     }
@@ -47,11 +58,13 @@ public final class AvatarFaceReplica: ClientReplica {
   }
 
   func apply(_ status: AvatarModelsStatus) {
+    modelsVersion &+= 1
     models = status
     if !status.installing { modelStep = nil }
   }
 
   func record(_ provider: AvatarImageProvider) {
+    providersVersion &+= 1
     if let index = providers.firstIndex(where: { $0.id == provider.id }) {
       providers[index] = provider
     } else {
@@ -62,12 +75,17 @@ public final class AvatarFaceReplica: ClientReplica {
   public func provider(_ id: String) -> AvatarImageProvider? { providers.first { $0.id == id } }
 
   func reset() {
+    providersVersion &+= 1
+    modelsVersion &+= 1
     providers = []
     models = nil
     modelStep = nil
   }
 
-  func cancelInFlight() {}
+  func cancelInFlight() {
+    providersVersion &+= 1
+    modelsVersion &+= 1
+  }
 }
 
 extension AvatarFaceReplica {
