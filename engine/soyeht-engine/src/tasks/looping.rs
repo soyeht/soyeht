@@ -294,7 +294,7 @@ impl Core {
             && state.active.is_none()
             && state.queue.is_empty()
             && !state.queue_paused
-            && state.draft_until_ms <= now as i64
+            && !state.draft_held(now as i64)
             && no_task
             && no_question)
     }
