@@ -197,6 +197,15 @@ impl Core {
         })
     }
 
+    /// The pane an attention item of `task` names: its owner, else the last that worked on it. None
+    /// when that one is closed: the item leads the person to its pane.
+    pub(super) fn last_task_pane(&self, task: &Task) -> Result<Option<String>> {
+        let attempts = self.store.task_attempts(&task.workspace_id, &task.task_id);
+        let last = attempts.map_err(errors::storage)?.pop();
+        let pane = task.owner_pane_id.clone().or(last.map(|last| last.pane_id));
+        Ok(pane.filter(|id| self.panes.get(id).is_some_and(|pane| !pane.stored.closed)))
+    }
+
     fn feedback_attention(
         &self,
         decision: &FeedbackDecision,
@@ -208,9 +217,13 @@ impl Core {
             .into_iter()
             .find(|item| item.attention_id == id);
         let next = if decision.needs_attention {
-            pane.map(|pane| AttentionItem {
+            let pane_id = match pane {
+                Some(pane) => Some(pane.to_owned()),
+                None => self.last_task_pane(&decision.task)?,
+            };
+            pane_id.map(|pane_id| AttentionItem {
                 attention_id: id,
-                pane_id: pane.into(),
+                pane_id,
                 request_id: None,
                 message: bounded_owned(
                     &format!("{}: {}", decision.task.task_id, decision.task.phrase),
@@ -325,10 +338,16 @@ fn persist_attention_change(
     if attention.next == attention.prior {
         return Ok(());
     }
+    if let Some(old) = &attention.prior
+        && attention
+            .next
+            .as_ref()
+            .is_none_or(|item| item.pane_id != old.pane_id)
+    {
+        change.remove_attention(&old.pane_id, &old.attention_id)?;
+    }
     if let Some(item) = &attention.next {
         agents::save_attention(change, workspace, item)?;
-    } else if let Some(item) = &attention.prior {
-        change.remove_attention(&item.pane_id, &item.attention_id)?;
     }
     Ok(())
 }

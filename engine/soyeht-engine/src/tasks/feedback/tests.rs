@@ -443,3 +443,49 @@ fn the_feedback_says_which_delivery_it_is_and_that_the_last_ends_them() {
         "{last}"
     );
 }
+
+#[test]
+fn a_failed_check_without_an_executor_asks_for_the_person() {
+    let profile = FeedbackProfile::new();
+    let red = snapshot(TaskCheckState::Red, TaskReviewState::None, "red-unowned");
+    let green = snapshot(
+        TaskCheckState::Green,
+        TaskReviewState::AwaitingPerson,
+        "green-unowned",
+    );
+    let mut core = feedback_core(&profile, vec![red, green]);
+    let mut unowned = core.store.task("workspace-1", "WS-1").unwrap().unwrap();
+    let attempt = crate::tasks::rules::tests::attempt_fixture(&unowned);
+    let expected = unowned.version;
+    unowned.owner_pane_id = None;
+    unowned.version += 1;
+    StorePort::mutate(&mut core.store, "test", "unown", "unown", |change| {
+        change.insert_attempt("workspace-1", "WS-1", &attempt)?;
+        change.replace_task(&unowned, expected)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+    let before = core.store.replay(0).unwrap().0;
+
+    core.advance_task_feedback().unwrap();
+
+    let items = agents::attention(&core.store, "workspace-1").unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].attention_id, attention_id("WS-1"));
+    assert_eq!(items[0].pane_id, "pane-1");
+    let replayed = core.store.replay(before).unwrap().1;
+    assert!(
+        replayed
+            .iter()
+            .any(|e| e.method == soyeht_protocol::event::TASK_ATTENTION)
+    );
+    assert_eq!(crate::tasks::attention_changed_since(&mut core, before), 1);
+
+    core.task_revision_due.clear();
+    core.advance_task_feedback().unwrap();
+    assert!(
+        agents::attention(&core.store, "workspace-1")
+            .unwrap()
+            .is_empty()
+    );
+}
