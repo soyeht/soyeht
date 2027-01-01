@@ -234,6 +234,38 @@ fn set_messages_editing_an_earlier_message_truncates_and_keeps_order() {
 }
 
 #[test]
+fn set_messages_rewind_into_evicted_tool_history_keeps_remaining_messages() {
+    let mut dec = decoder("registry.gemini");
+    let mut view = View::default();
+    let count = RENDERED_VIEW_WINDOW_ITEMS / 2 + 10;
+    let history: Vec<Value> = (0..count)
+        .map(|i| {
+            json!({
+                "id": format!("m{i}"),
+                "type": "gemini",
+                "content": "step",
+                "toolCalls": [{"id": format!("c{i}"), "name": "run",
+                    "args": {"command": "ls"}, "status": "success"}]
+            })
+        })
+        .collect();
+    read_records(dec.as_mut(), &mut view, &history);
+
+    let mut rewound = history[..2].to_vec();
+    rewound.push(json!({"id": "m2_new", "type": "user", "content": "rewound"}));
+    let mut update = Vec::new();
+    assert!(dec.record(0, &json!({"$set": {"messages": rewound}}), &mut update));
+    view.apply(update, 0, false, false);
+    let ids: Vec<_> = view
+        .page(None, None)
+        .items
+        .into_iter()
+        .map(|item| item.local_id)
+        .collect();
+    assert_eq!(ids, ["m0", "c0", "m1", "c1", "m2_new"]);
+}
+
+#[test]
 fn turn_ends_without_turn_id_use_their_file_offset() {
     let mut dec = decoder("registry.codex-acp");
     let mut drafts = Vec::new();

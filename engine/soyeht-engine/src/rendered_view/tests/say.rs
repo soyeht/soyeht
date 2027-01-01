@@ -247,6 +247,27 @@ fn only_a_harness_known_to_wait_at_its_prompt_is_typed_for() {
 }
 
 #[test]
+fn becoming_started_while_busy_tells_the_clients() {
+    let mut rig = Rig::read_once();
+    let _terminal = Terminal::link(&mut rig);
+    let hook = rig.pane_connection();
+    assert_eq!(rig.read(None).unwrap()["started"], false);
+    rig.changes();
+
+    hook_says(&mut rig, &hook, json!({"event": "working"}));
+    assert_eq!(rig.changes().len(), 1);
+    let page = rig.read(None).unwrap();
+    assert_eq!(
+        (&page["started"], &page["idle"]),
+        (&json!(true), &json!(false))
+    );
+
+    // Another busy hook when already started emits no extra change.
+    hook_says(&mut rig, &hook, json!({"event": "working"}));
+    assert!(rig.changes().is_empty());
+}
+
+#[test]
 fn a_session_the_log_names_says_nothing_of_the_prompt() {
     let harness = soyeht_transcript::harness(CLAUDE).unwrap();
     let mut rig = Rig::read_once();
