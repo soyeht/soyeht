@@ -116,10 +116,7 @@ fn shaded(
 impl RenderOnce for Selectable {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = cx.default_global::<Selected>();
-        // A range that does not fit this text (two blocks with one key) is not drawn.
-        let range = state.0.range_of(&self.key).filter(|range| {
-            self.content.is_char_boundary(range.start) && self.content.is_char_boundary(range.end)
-        });
+        let range = state.0.range_of(&self.key, &self.content);
         let dragging = state.0.is_dragging_in(&self.key);
         let looks = match range {
             Some(range) => shaded(
