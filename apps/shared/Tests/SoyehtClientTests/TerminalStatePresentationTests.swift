@@ -31,7 +31,7 @@ import Testing
   for item in ContractVector.cases(vector, "terminalNotices") {
     let state = try #require(item["state"].string.flatMap(PaneState.init(rawValue:)))
     let notice = TerminalStatePresentation.notice(
-      for: state, exitCode: item["exitCode"].int.map(Int64.init))
+      for: state, exitCode: item["exitCode"].int.map(Int64.init), reason: item["reason"].string)
     #expect(notice?.text == item["text"].string, "\(item["name"].string ?? "")")
     let severity = notice.map { $0.severity == .warning ? "warning" : "neutral" }
     #expect(severity == item["severity"].string, "\(item["name"].string ?? "")")

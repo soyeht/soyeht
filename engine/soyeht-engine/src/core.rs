@@ -658,7 +658,8 @@ impl Core {
         saved.instance_id = Some(instance.instance_id.clone());
         saved.supervisor_id = Some(instance.supervisor_id.clone());
         saved.pane.pid = Some(instance.pid);
-        saved.pane.exit_code = instance.exit_code.map(i64::from);
+        saved.pane.exit_code = (instance.exit_code)
+            .map(|code| crate::agents::terminals::shown_exit_code(i64::from(code)));
         crate::terminal_status::show_adopted(&mut saved.pane, asked);
         self.terminal_sizes()
             .note_start(id, &saved, &instance.spawn);

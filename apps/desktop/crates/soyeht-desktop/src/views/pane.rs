@@ -533,10 +533,7 @@ impl Workbench {
         column()
             .flex_1()
             .min_h_0()
-            .children(
-                terminal_state::notice(&pane.state, pane.exit_code)
-                    .map(|notice| banner(notice, palette)),
-            )
+            .children(terminal_state::notice_of(pane).map(|notice| banner(notice, palette)))
             .child(
                 column()
                     .relative()

@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use soyeht_protocol::PaneState;
+use soyeht_protocol::{Pane, PaneState};
 
 /// How loudly a notice speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,28 +30,43 @@ impl Notice {
     }
 }
 
-/// The notice a terminal in `state` shows above its screen, if any. A process exit warns only
+/// The notice the terminal `pane` shows above its screen, if any.
+pub fn notice_of(pane: &Pane) -> Option<Notice> {
+    let reason = pane.pid.is_none().then_some(pane.phrase.as_str());
+    notice(&pane.state, pane.exit_code, reason)
+}
+
+/// The notice of a terminal in `state`. A process exit warns only
 /// when its status says it failed or was interrupted: a one-shot command that finished cleanly,
-/// such as an agent sign-in, only informs, and so does an exit with no recorded status.
-pub fn notice(state: &PaneState, exit_code: Option<i64>) -> Option<Notice> {
+/// such as an agent sign-in, only informs, and so does an exit with no recorded status. `reason`
+/// is the phrase of a pane that has no process, as when none could be started: it is shown.
+fn notice(state: &PaneState, exit_code: Option<i64>, reason: Option<&str>) -> Option<Notice> {
     match state {
-        PaneState::Dead => Some(match exit_code {
-            None => Notice::new("Terminal process exited.", Severity::Neutral),
-            Some(0) => Notice::new("Terminal process finished.", Severity::Neutral),
-            Some(code) if code > 0 => Notice::new(
-                format!("Terminal process exited with status {code}."),
-                Severity::Warning,
-            ),
-            Some(_) => Notice::new(
-                "Terminal process ended without an exit status.",
-                Severity::Warning,
-            ),
-        }),
+        PaneState::Dead => Some(exit_notice(
+            exit_code,
+            reason.filter(|text| !text.is_empty()),
+        )),
         PaneState::NoSignal => Some(Notice::new(
             "The terminal has stopped sending signals. You can keep waiting or press Control-C.",
             Severity::Warning,
         )),
         _ => None,
+    }
+}
+
+fn exit_notice(exit_code: Option<i64>, reason: Option<&str>) -> Notice {
+    match (exit_code, reason) {
+        (None, Some(reason)) => Notice::new(reason.to_owned(), Severity::Warning),
+        (None, None) => Notice::new("Terminal process exited.", Severity::Neutral),
+        (Some(0), _) => Notice::new("Terminal process finished.", Severity::Neutral),
+        (Some(code), _) if code > 0 => Notice::new(
+            format!("Terminal process exited with status {code}."),
+            Severity::Warning,
+        ),
+        (Some(_), _) => Notice::new(
+            "Terminal process ended without an exit status.",
+            Severity::Warning,
+        ),
     }
 }
 
@@ -77,13 +92,13 @@ mod tests {
             PaneState::Recovering,
             PaneState::Unknown,
         ] {
-            assert_eq!(notice(&quiet, None), None);
+            assert_eq!(notice(&quiet, None, None), None);
         }
     }
 
     #[test]
     fn a_clean_exit_never_warns_and_a_failed_one_always_does() {
-        let severity = |code| notice(&PaneState::Dead, code).map(|n| n.severity);
+        let severity = |code| notice(&PaneState::Dead, code, None).map(|n| n.severity);
         assert_eq!(severity(Some(0)), Some(Severity::Neutral));
         assert_eq!(severity(None), Some(Severity::Neutral));
         for failure in [1, 2, 130, -1] {
@@ -100,7 +115,7 @@ mod tests {
         let vector = vector("pane-state-presentation");
         for case in vector["terminalNotices"].as_array().unwrap() {
             let state: PaneState = serde_json::from_value(case["state"].clone()).unwrap();
-            let got = notice(&state, case["exitCode"].as_i64());
+            let got = notice(&state, case["exitCode"].as_i64(), case["reason"].as_str());
             assert_eq!(
                 got.as_ref().map(|n| n.text.as_ref()),
                 case["text"].as_str(),

@@ -96,7 +96,10 @@ struct PaneCardBody: View {
 
   private var terminalBody: some View {
     VStack(spacing: 0) {
-      if let notice = TerminalStatePresentation.notice(for: pane.state, exitCode: pane.exitCode) {
+      if let notice = TerminalStatePresentation.notice(
+        for: pane.state, exitCode: pane.exitCode,
+        reason: pane.pid == nil ? pane.phrase : nil)
+      {
         stateBanner(notice, identifier: "terminal-state-\(pane.paneId)")
       }
       MacTerminal(client: client, paneId: pane.paneId, isShown: isVisible)

@@ -183,7 +183,9 @@ A terminal pane in the `dead` state carries `exitCode` when the supervisor recor
 exit status (a pane adopted without one has none). Clients decide from it how the exit reads: a
 status of 0 only informs ("Terminal process finished."), so a one-shot command such as an agent
 sign-in ends clean; a positive status warns ("Terminal process exited with status N."); a process
-that ended without a status (a negative value) warns too. `terminalNotices` of
+that ended without a status (a negative value) warns too. Windows gives a crash a number with the
+high bit set; `exitCode` carries it unsigned. A dead pane with no `pid` and no `exitCode` has no
+process, as when none could be started: clients show its `phrase` as a warning. `terminalNotices` of
 `contracts/vectors/pane-state-presentation.json` fixes the cases that the Mac and desktop clients pass.
 
 ## The harness a terminal pane runs (ADR 0165)
