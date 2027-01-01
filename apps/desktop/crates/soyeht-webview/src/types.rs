@@ -250,14 +250,14 @@ impl OptionTypeahead {
         menu: &OptionMenu,
         current: Option<usize>,
     ) -> Option<usize> {
-        if ch.is_control() || (self.query.is_empty() && ch.is_whitespace()) {
-            return None;
-        }
         if self
             .last_at
             .is_some_and(|at| now.saturating_duration_since(at) > TYPEAHEAD_TIMEOUT)
         {
             self.query.clear();
+        }
+        if ch.is_control() || (self.query.is_empty() && ch.is_whitespace()) {
+            return None;
         }
         self.last_at = Some(now);
         for lower in ch.to_lowercase() {
@@ -364,6 +364,14 @@ mod tests {
         assert_eq!(
             search.push('u', t2 + Duration::from_millis(200), &menu, Some(3)),
             Some(3)
+        );
+        // Pressing Space after the timeout expires the query without poisoning the next letter.
+        let t3 = t2 + Duration::from_millis(200) + TYPEAHEAD_TIMEOUT + Duration::from_millis(50);
+        assert_eq!(search.push(' ', t3, &menu, Some(3)), None);
+        assert!(search.is_empty());
+        assert_eq!(
+            search.push('b', t3 + Duration::from_millis(100), &menu, Some(0)),
+            Some(2)
         );
     }
 }

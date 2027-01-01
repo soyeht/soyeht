@@ -228,8 +228,7 @@ impl WebView {
 
     /// Loads an address, or goes back, forward or again.
     pub fn navigate(&self, navigation: Navigation<'_>) -> Result<()> {
-        let target = calls::target(navigation)?;
-        self.shared.sent_to(navigation);
+        let target = prepare_navigation(&self.shared, navigation)?;
         self.with_view(move |_, view| view.navigate(&target));
         Ok(())
     }
@@ -242,14 +241,8 @@ impl WebView {
     /// A page drawn off screen is not placed over its pane: the window paints its pictures where
     /// it wants them, and only the size matters.
     pub fn place(&self, placement: Placement) {
-        let side = |logical: f64| (logical * placement.scale).round().max(1.0);
-        let (width, height) = (placement.page.width, placement.page.height);
-        // The conversion cannot truncate: the sides are bounded by the web view's own limit.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        self.resize(
-            side(width).min(16_384.0) as u32,
-            side(height).min(16_384.0) as u32,
-        );
+        let (width, height) = place_size(&placement);
+        self.resize(width, height);
     }
 
     pub fn pointer(&self, pointer: Pointer, modifiers: Modifiers) {
@@ -349,9 +342,33 @@ const _: fn() = || {
     is_send_and_sync::<WebView>();
 };
 
+fn prepare_navigation(shared: &Shared, navigation: Navigation<'_>) -> Result<calls::Target> {
+    let navigation = shared.checked(navigation)?;
+    let target = calls::target(navigation)?;
+    shared.sent_to(navigation);
+    Ok(target)
+}
+
+fn place_size(placement: &Placement) -> (u32, u32) {
+    let side = |logical: f64| {
+        if logical.is_finite() {
+            // The conversion cannot truncate: the sides are bounded by the web view's own limit.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                logical.round().clamp(1.0, 16_384.0) as u32
+            }
+        } else {
+            1
+        }
+    };
+    (side(placement.page.width), side(placement.page.height))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::crashes_offscreen;
+    use super::{crashes_offscreen, place_size, prepare_navigation};
+    use crate::{Error, Navigation, PageLimit, Placement, Rect, WindowHandle, shared::Shared};
+    use std::sync::Arc;
 
     #[test]
     fn only_the_versions_that_crash_are_refused() {
@@ -361,5 +378,46 @@ mod tests {
         for version in [(2, 46, 6), (2, 48, 4), (2, 50, 0), (2, 52, 6)] {
             assert!(!crashes_offscreen(version), "{version:?}");
         }
+    }
+
+    #[test]
+    fn linux_place_uses_logical_pixels_regardless_of_scale() {
+        let make = |width, height, scale| Placement {
+            window: WindowHandle(0),
+            page: Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+            clip: Rect::default(),
+            scale,
+            visible: true,
+        };
+        assert_eq!(place_size(&make(800.0, 600.0, 2.0)), (800, 600));
+        assert_eq!(place_size(&make(800.4, 599.6, 1.5)), (800, 600));
+        assert_eq!(place_size(&make(800.0, 600.0, 0.0)), (800, 600));
+        assert_eq!(place_size(&make(f64::NAN, f64::INFINITY, 2.0)), (1, 1));
+        assert_eq!(place_size(&make(0.0, 20_000.0, 1.0)), (1, 16_384));
+    }
+
+    #[test]
+    fn linux_navigate_checks_page_limit_without_setting_loading_url() {
+        fn same_origin(page: &str, target: &str) -> bool {
+            target.starts_with(page)
+        }
+        let shared = Shared::new(Arc::new(|_| {}));
+        shared.set_limit(Some(PageLimit::new("https://app.example/", same_origin)));
+        assert_eq!(
+            prepare_navigation(&shared, Navigation::Url("https://other.example/")).err(),
+            Some(Error::OutsidePage)
+        );
+        assert_eq!(shared.state().loading_url, None);
+        assert!(prepare_navigation(&shared, Navigation::Url("https://app.example/next")).is_ok());
+        assert_eq!(
+            shared.state().loading_url.as_deref(),
+            Some("https://app.example/next")
+        );
+        assert!(prepare_navigation(&shared, Navigation::Reload).is_ok());
     }
 }
