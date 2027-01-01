@@ -30,6 +30,13 @@ impl State {
         self.layout_draft = None;
     }
 
+    /// Whether `workspace_id` currently has an active layout draft.
+    pub fn has_layout_draft(&self, workspace_id: &str) -> bool {
+        self.layout_draft
+            .as_ref()
+            .is_some_and(|draft| draft.workspace_id == workspace_id)
+    }
+
     /// Stores the draft as the arrangement of its workspace, when the workspace still has the
     /// panes the draft arranges and the draft changes something. The change shows at once;
     /// the engine's echo of the stored layout comes a round trip later.
@@ -103,4 +110,40 @@ pub(crate) fn same_panes(first: &Node, second: &Node) -> bool {
     first.sort_unstable();
     second.sort_unstable();
     first == second
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing;
+    use serde_json::json;
+
+    #[test]
+    fn restore_confirmed_layout_clears_only_that_workspaces_draft() {
+        let mut state = testing::connected(&[("a", "terminal"), ("b", "terminal")]);
+        let split = |left: f64, right: f64| -> Node {
+            serde_json::from_value(json!({
+                "axis": "horizontal",
+                "children": [
+                    {"weight": left, "node": {"paneId": "a", "kind": "terminal"}},
+                    {"weight": right, "node": {"paneId": "b", "kind": "terminal"}}
+                ]
+            }))
+            .unwrap()
+        };
+        let confirmed = split(1.0, 1.0);
+        let edited = split(1.4, 0.6);
+        let mut ws = testing::workspace("w");
+        ws.layout = json!({"version": 2, "mode": "custom", "tree": confirmed});
+        state.confirm_layout(&ws);
+        state.draft_layout("w", edited.clone());
+        assert!(state.has_layout_draft("w"));
+        state.restore_confirmed_layout("w");
+        assert!(!state.has_layout_draft("w"));
+        assert_eq!(state.layout("w", |_| true), Some(confirmed));
+
+        state.draft_layout("w2", edited);
+        state.restore_confirmed_layout("w");
+        assert!(state.has_layout_draft("w2"));
+    }
 }

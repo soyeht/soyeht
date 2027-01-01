@@ -243,6 +243,9 @@ pub struct Pairing {
     revoking_panes: DevicePanes,
     /// The devices added since the person last dismissed the notice.
     notice: Vec<Device>,
+    /// The devices told of since the connection began: the list that was asked for then may not
+    /// have them.
+    told_since: Vec<String>,
     /// Why the notice could not be read or dismissed.
     notice_failure: Option<String>,
     /// What the notification being applied asks for; its caller takes it at once.
@@ -372,6 +375,7 @@ impl Pairing {
         connected: bool,
     ) -> Option<Command> {
         self.offers_code = crate::snapshot::offers(capabilities, EngineCapability::PairingCode);
+        self.told_since.clear();
         self.devices = devices;
         if let Some((Some(id), _)) = &self.revoke_failure
             && !self

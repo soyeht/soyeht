@@ -27,6 +27,7 @@ pub(crate) struct DividerKey {
 /// A divider being dragged: where the pointer went down and the arrangement the drag started
 /// from, which every move of the pointer resizes by the whole distance (not by the last step).
 struct Gesture {
+    workspace_id: String,
     key: DividerKey,
     axis: Axis,
     start: Point<Pixels>,
@@ -73,11 +74,15 @@ impl Workbench {
     /// The pointer went down on a divider: remember the arrangement the drag starts from.
     pub(crate) fn divider_pressed(&mut self, key: DividerKey, axis: Axis, start: Point<Pixels>) {
         self.state.cancel_layout_draft();
-        self.stage.gestures.gesture = self.arrangement().map(|(_, base)| Gesture {
-            key,
-            axis,
-            start,
-            base,
+        self.stage.gestures.gesture = self.arrangement().map(|(workspace_id, base)| {
+            self.state.draft_layout(&workspace_id, base.clone());
+            Gesture {
+                workspace_id,
+                key,
+                axis,
+                start,
+                base,
+            }
         });
     }
 
@@ -88,14 +93,24 @@ impl Workbench {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(workspace_id), Some(gesture)) =
-            (self.workspace_id(), &self.stage.gestures.gesture)
-        else {
-            return;
-        };
-        if &gesture.key != key {
+        if self
+            .stage
+            .gestures
+            .gesture
+            .as_ref()
+            .is_none_or(|gesture| &gesture.key != key)
+        {
             return;
         }
+        if !self.gesture_is_live() {
+            self.end_gesture();
+            cx.notify();
+            return;
+        }
+        let Some(gesture) = &self.stage.gestures.gesture else {
+            return;
+        };
+        let workspace_id = gesture.workspace_id.clone();
         let delta = match gesture.axis {
             Axis::Horizontal => pointer.x - gesture.start.x,
             Axis::Vertical => pointer.y - gesture.start.y,
@@ -119,17 +134,22 @@ impl Workbench {
 
     /// The pointer let go: store the arrangement the drag made.
     pub(crate) fn divider_released(&mut self, cx: &mut Context<Self>) {
-        if self.stage.gestures.gesture.take().is_some() {
+        if !self.stage.gestures.dragging_divider() {
+            return;
+        }
+        if self.gesture_is_live() {
+            self.stage.gestures.gesture = None;
             let effects = self.state.commit_layout_draft();
             self.run_effects(effects);
-            cx.notify();
+        } else {
+            self.end_gesture();
         }
+        cx.notify();
     }
 
     /// A double click: the panes of the split share the room equally.
     pub(crate) fn divider_equalized(&mut self, key: &DividerKey, cx: &mut Context<Self>) {
-        self.stage.gestures.gesture = None;
-        self.state.cancel_layout_draft();
+        self.end_gesture();
         let Some((workspace_id, tree)) = self.arrangement() else {
             return;
         };
@@ -145,9 +165,21 @@ impl Workbench {
         cx.notify();
     }
 
-    fn drop_gesture(&mut self, kind: &str, message: &str) {
+    /// Whether the held divider gesture still belongs to the selected workspace and its draft.
+    fn gesture_is_live(&self) -> bool {
+        self.stage.gestures.gesture.as_ref().is_some_and(|gesture| {
+            self.workspace_id().as_deref() == Some(gesture.workspace_id.as_str())
+                && self.state.has_layout_draft(&gesture.workspace_id)
+        })
+    }
+
+    fn end_gesture(&mut self) {
         self.stage.gestures.gesture = None;
         self.state.cancel_layout_draft();
+    }
+
+    fn drop_gesture(&mut self, kind: &str, message: &str) {
+        self.end_gesture();
         self.state.report(kind, message);
     }
 
@@ -297,5 +329,93 @@ mod tests {
         opened(&workbench, cx, "placed", |state, ticket| {
             state.expect_open(ticket, &workspace);
         });
+    }
+
+    fn split_window(cx: &mut TestAppContext) -> (Entity<Workbench>, DividerKey, Node) {
+        use crate::workbench::machines::testing::snapshot;
+        let workbench = window(cx, false);
+        let mut snap = snapshot("terminal");
+        let mut second = snap.panes[0].clone();
+        second.pane_id = "t2".into();
+        snap.panes.push(second);
+        let mut other = snap.workspaces[0].clone();
+        other.workspace_id = "w2".into();
+        let mut other_pane = snap.panes[0].clone();
+        other_pane.pane_id = "t3".into();
+        other_pane.workspace_id = "w2".into();
+        snap.workspaces[0].layout = serde_json::from_value(json!({
+            "version": 2,
+            "mode": "custom",
+            "tree": {
+                "axis": "horizontal",
+                "children": [
+                    {"weight": 1.0, "node": {"paneId": "t", "kind": "terminal"}},
+                    {"weight": 1.0, "node": {"paneId": "t2", "kind": "terminal"}}
+                ]
+            }
+        }))
+        .unwrap();
+        snap.workspaces.push(other);
+        snap.panes.push(other_pane);
+        workbench.update(cx, |this, cx| tell(this, vec![Event::Connected(snap)], cx));
+        draw(cx, &workbench);
+        let confirmed = workbench.read_with(cx, |this, _| this.arrangement().unwrap().1);
+        let key = DividerKey {
+            path: Vec::new(),
+            divider: 0,
+        };
+        (workbench, key, confirmed)
+    }
+
+    #[gpui::test]
+    fn a_divider_drag_stops_when_the_confirmed_layout_is_restored(cx: &mut TestAppContext) {
+        use gpui::{point, px};
+        let (workbench, key, confirmed) = split_window(cx);
+        let start = point(px(400.0), px(200.0));
+        // Drag and release to create an unconfirmed optimistic layout.
+        workbench.update(cx, |this, cx| {
+            this.divider_pressed(key.clone(), Axis::Horizontal, start);
+            this.divider_dragged(&key, point(px(460.0), px(200.0)), cx);
+            this.divider_released(cx);
+        });
+        let optimistic = workbench.read_with(cx, |this, _| this.arrangement().unwrap().1);
+        assert_ne!(optimistic, confirmed);
+        // Start a second drag on the unconfirmed tree, then clear the draft as
+        // restore_confirmed_layout does when the previous save fails.
+        workbench.update(cx, |this, _| {
+            this.divider_pressed(key.clone(), Axis::Horizontal, start);
+            assert!(this.state.has_layout_draft("w"));
+            this.state.cancel_layout_draft();
+        });
+        // Moving and releasing must not resize the stale base or install a new draft.
+        workbench.update(cx, |this, cx| {
+            this.divider_dragged(&key, point(px(470.0), px(200.0)), cx);
+            this.divider_released(cx);
+        });
+        assert_eq!(
+            workbench.read_with(cx, |this, _| this.arrangement().unwrap().1),
+            optimistic
+        );
+        assert!(!workbench.read_with(cx, |this, _| this.state.has_layout_draft("w")));
+        assert!(!workbench.read_with(cx, |this, _| this.stage.gestures.dragging_divider()));
+    }
+
+    #[gpui::test]
+    fn switching_workspaces_mid_drag_cancels_the_divider_gesture(cx: &mut TestAppContext) {
+        use gpui::{point, px};
+        let (workbench, key, _) = split_window(cx);
+        let other_before =
+            workbench.read_with(cx, |this, _| this.state.layout("w2", |_| true).unwrap());
+        workbench.update(cx, |this, cx| {
+            this.divider_pressed(key.clone(), Axis::Horizontal, point(px(400.0), px(200.0)));
+            this.state.select_workspace("w2");
+            this.divider_dragged(&key, point(px(460.0), px(200.0)), cx);
+        });
+        assert_eq!(
+            workbench.read_with(cx, |this, _| this.arrangement().unwrap()),
+            ("w2".to_owned(), other_before)
+        );
+        assert!(!workbench.read_with(cx, |this, _| this.state.has_layout_draft("w2")));
+        assert!(!workbench.read_with(cx, |this, _| this.stage.gestures.dragging_divider()));
     }
 }

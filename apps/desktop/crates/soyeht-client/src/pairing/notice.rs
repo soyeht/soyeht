@@ -64,10 +64,19 @@ impl Pairing {
         self.notice
             .retain(|seen| seen.device_id != device.device_id);
         self.notice.push(device.clone());
+        self.told_since.push(device.device_id.clone());
     }
 
-    pub(super) fn notice_listed(&mut self, devices: Vec<Device>) {
+    pub(super) fn notice_listed(&mut self, mut devices: Vec<Device>) {
         self.notice_failure = None;
+        let told = std::mem::take(&mut self.told_since);
+        self.notice.retain(|device| {
+            told.contains(&device.device_id)
+                && !devices
+                    .iter()
+                    .any(|seen| seen.device_id == device.device_id)
+        });
+        devices.append(&mut self.notice);
         self.notice = devices;
     }
 
