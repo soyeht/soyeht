@@ -83,6 +83,11 @@ public final class ProjectTrustReplica: ClientReplica {
     entries[workspaceId]
   }
 
+  /// As `trust(for:)`, and what it was when the connection was lost until the next list.
+  func lastTrust(for workspaceId: String) -> ProjectTrust? {
+    entries[workspaceId] ?? entriesBeforeReset[workspaceId]
+  }
+
   /// Whether the folder runs without code execution: undecided behaves as restricted. A folder
   /// the engine did not list is not claimed to be restricted.
   public func isRestricted(_ workspaceId: String) -> Bool {
@@ -121,7 +126,7 @@ public final class ProjectTrustReplica: ClientReplica {
   func notRecorded(_ notice: ProjectTrustNotice, folder: String?) {
     putOff(notice.workspaceId)
     if let folder { unrecordedFolders.insert(folder) }
-    noticePriorTrust = entries[notice.workspaceId] ?? entriesBeforeReset[notice.workspaceId]
+    noticePriorTrust = lastTrust(for: notice.workspaceId)
     self.notice = notice
   }
 
