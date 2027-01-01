@@ -220,6 +220,27 @@ private func sizedView() -> TerminalView {
   }
 }
 
+@MainActor @Test func aClaimingDeviceClaimsItsNaturalSizeAfterAnotherDeviceReleases() {
+  let held = terminalPane(cols: 50, rows: 30, sizedBy: phoneClaim)
+  let host = fittingHost(pane: held) { _, _, _ in }
+  host.client.connectionActor = Actor(role: .human_local, client: "ios", deviceId: "tablet")
+  host.updateSizeClaim("pane-a")
+  let view = sizedView()
+  let natural = TerminalGrid(cols: view.getTerminal().cols, rows: view.getTerminal().rows)
+
+  host.update(view, pane: held, connectionRevision: 1)
+  #expect(view.getTerminal().cols == 50 && view.getTerminal().rows == 30)
+  #expect(host.requestedSize == nil)
+
+  host.update(view, pane: terminalPane(cols: 120, rows: 40), connectionRevision: 1)
+  #expect(host.requestedSize?.grid == natural)
+
+  let confirmed = terminalPane(cols: UInt32(natural.cols), rows: UInt32(natural.rows))
+  host.update(view, pane: confirmed, connectionRevision: 1)
+  #expect(host.requestedSize == nil)
+  #expect(view.getTerminal().cols == natural.cols && view.getTerminal().rows == natural.rows)
+}
+
 @MainActor @Test func anEmptyFrameAnnouncesNothingUntilItHasARealSize() {
   var resizes: [(String?, Int, Int)] = []
   let host = fittingHost { resizes.append(($0, $1, $2)) }

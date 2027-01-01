@@ -594,9 +594,74 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
   ask()
   try await waitUntil { client.terminalSubscriptionsInFlight["a"] == true }
   client.replayGate.replayEnded("a")
-  try await waitUntil { requests.log.count == 2 }
+  try await waitUntil { requests.log.count == 2 || client.replayGate.isIdle }
+  #expect(requests.log.count == 2)
   client.replayGate.replayEnded("a")
   try await flight.value
+}
+
+@MainActor @Test func aNewViewClaimingAnEmptySlotDuringAFlightGetsAWholeReplay() async throws {
+  let (client, _) = try client(selected: "a")
+  let requests = stubTerminalSubscribe(client, output: "PROMPT> ", endsReplay: false)
+  let (old, replacement, board) = (NSObject(), NSObject(), NSObject())
+  defer { withExtendedLifetime((old, replacement, board)) {} }
+  var (selectedOut, boardOut) = (Data(), Data())
+  client.claimTerminalOutput(owner: old) { _, _ in }
+  try await expectAnotherReplay(of: client, requests) {
+    client.releaseTerminalOutput(owner: old)
+    client.claimTerminalOutput(owner: replacement) { bytes, _ in selectedOut.append(bytes) }
+    client.refreshTerminal()
+  }
+  #expect(String(decoding: selectedOut, as: UTF8.self) == "PROMPT> ")
+
+  requests.log.removeAll()
+  try await expectAnotherReplay(of: client, requests) {
+    client.claimTerminalOutput(paneId: "a", owner: board) { bytes, _ in boardOut.append(bytes) }
+    client.attachBoardTerminal(paneId: "a", owner: board)
+  }
+  #expect(String(decoding: boardOut, as: UTF8.self) == "PROMPT> ")
+}
+
+@MainActor @Test func leavingATerminalWaitingOnTheReplayGateDoesNotResubscribeIt() async throws {
+  let (client, requests) = try client(selected: "a")
+  client.requestStub = { [unowned client] method, params in
+    let paneId = params["paneId"].string ?? ""
+    requests.log.append("\(method.rawValue) \(paneId)")
+    if method == .paneStreamSubscribe {
+      try installStream(client, paneId)
+      if paneId != "a" { client.replayGate.replayEnded(paneId) }
+    }
+    return .object([:])
+  }
+  let first = Task { try await client.subscribe("a") }
+  try await waitUntil { requests.log == ["pane.stream.subscribe a"] && !client.replayGate.isIdle }
+
+  let queued = Task { try await client.subscribe("b") }
+  let board = NSObject()
+  defer { withExtendedLifetime(board) {} }
+  client.claimTerminalOutput(paneId: "c", owner: board) { _, _ in }
+  client.attachBoardTerminal(paneId: "c", owner: board)
+  try await waitUntil {
+    client.terminalSubscriptionsInFlight["b"] == false
+      && client.terminalSubscriptionsInFlight["c"] == false
+  }
+
+  try await client.unsubscribeAfterSelecting(from: "b")
+  client.detachBoardTerminal(paneId: "c", owner: board)
+  try await waitUntil { requests.log.contains("pane.stream.unsubscribe c") }
+
+  client.replayGate.replayEnded("a")
+  try await first.value
+  try await queued.value
+  await settle()
+
+  #expect(
+    requests.log
+      == [
+        "pane.stream.subscribe a", "pane.stream.unsubscribe b", "pane.stream.unsubscribe c",
+      ])
+  #expect(!client.terminalStreams.contains("b") && !client.terminalStreams.contains("c"))
+  #expect(client.replayGate.isIdle)
 }
 
 @MainActor @Test func aTerminalRebuiltDuringAFlightGetsAWholeReplay() async throws {

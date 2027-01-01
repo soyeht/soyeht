@@ -259,8 +259,11 @@ extension EngineClient: TerminalStreamControl {
       // the next subscribe waits until this one's replay has been read.
       guard let turn = await replayGate.enter() else { throw ClientFailure.disconnected }
       defer { replayGate.leave(turn) }
-      // The pane may have closed or changed while this subscribe waited for its turn.
-      guard isTerminal(pane) else { return }
+      // The pane may have closed, changed, or been left while this subscribe waited for its turn.
+      guard isTerminal(pane),
+        replayGate.isCurrentFlight(flight, for: pane),
+        terminalSubscriptionsInFlight[pane] != nil
+      else { return }
       terminalsWithDroppedOutput.remove(pane)
       replayGate.expectReplay(of: pane)
       // One subscribe at a time (`replayGate`), and the stream is what the screen shows: it does
@@ -303,10 +306,10 @@ extension EngineClient: TerminalStreamControl {
     owner: AnyObject, sizes: TerminalOutputSinks.Sizes? = nil,
     sink: @escaping (Data, Bool) -> Void
   ) {
-    let replaced = terminalSinks.claimSelected(owner: owner, sizes: sizes, sink: sink)
-    if let selectedPaneId, replaced { noteReplacedSurface(selectedPaneId) }
+    let isNew = terminalSinks.claimSelected(owner: owner, sizes: sizes, sink: sink)
+    if let selectedPaneId, isNew { noteReplacedSurface(selectedPaneId) }
   }
-  /// The surface that was replaced took the first part of the replay being read: the new one is
+  /// The first part of the replay being read went to another surface, or to none: the new one is
   /// owed a whole one.
   private func noteReplacedSurface(_ paneId: String) {
     if terminalSubscriptionsInFlight[paneId] != nil { terminalsWithDroppedOutput.insert(paneId) }
