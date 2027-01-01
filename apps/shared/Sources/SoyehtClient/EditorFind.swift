@@ -47,14 +47,15 @@ extension EngineClient {
       fileId, revision: view.file.revision, query: query, from: from, direction: direction,
       page: loaded)
     guard let current = result.current else { return result }
-    let shown = editorFiles[fileId]?.viewport?.fromLine
     // The bar was closed, or another search took the place of this one.
     try Task.checkCancellation()
     try await showEditorTarget(
       EditorNavigationTarget(
         id: UUID().uuidString, fileId: fileId, position: current.range.start,
         selectionEnd: current.range.end))
-    if let page = editorFiles[fileId]?.viewport, page.fromLine != shown {
+    if let page = editorFiles[fileId]?.viewport,
+      page.fromLine != loaded.fromLine || page.toLine != loaded.toLine
+    {
       result = try await requestEditorFind(
         fileId, revision: page.file.revision, query: query, from: current.range.start,
         direction: .next, page: page)
@@ -111,6 +112,9 @@ public final class EditorFindController {
   public var replacement = ""
   public private(set) var options = EditorFindOptions()
   public private(set) var result: FileFindResult?
+  /// The words or the options changed since `result` was found: it is shown until the next one
+  /// comes, and nothing is replaced by it.
+  private var isOutdated = false
   public private(set) var problem: String?
   /// The engine owes the bar an answer for longer than `patience`: no count is true meanwhile.
   private var isLate = false
@@ -147,7 +151,9 @@ public final class EditorFindController {
     return "\(UInt64(current.index) + 1) of \(result.total)"
   }
 
-  public var hasMatches: Bool { (result?.total ?? 0) > 0 }
+  private var currentResult: FileFindResult? { isLate || isOutdated ? nil : result }
+
+  public var hasMatches: Bool { (currentResult?.total ?? 0) > 0 }
 
   /// Opens the bar (Cmd+F, or Cmd+Option+F with `replace`), seeding the
   /// query from a one-line selection and searching from the selection start.
@@ -158,6 +164,7 @@ public final class EditorFindController {
     if let selection { anchor = selection.start }
     if let selectedText, !selectedText.isEmpty, !selectedText.contains("\n") {
       query = selectedText
+      isOutdated = true
     }
     search(from: anchor, direction: .next, debounce: false)
   }
@@ -166,6 +173,7 @@ public final class EditorFindController {
     pending?.cancel()
     answered()
     generation += 1
+    replacing = false
     isPresented = false
     result = nil
     problem = nil
@@ -175,12 +183,14 @@ public final class EditorFindController {
   public func setQuery(_ text: String) {
     guard text != query else { return }
     query = text
+    isOutdated = true
     search(from: anchor, direction: .next, debounce: true)
   }
 
   public func setOptions(_ value: EditorFindOptions) {
     guard value != options else { return }
     options = value
+    isOutdated = true
     search(from: anchor, direction: .next, debounce: false)
   }
 
@@ -195,9 +205,9 @@ public final class EditorFindController {
   }
 
   /// Next and previous from the bar itself step from the current match.
-  public func nextMatch() { next(after: result?.current?.range) }
+  public func nextMatch() { next(after: currentResult?.current?.range) }
 
-  public func previousMatch() { previous(before: result?.current?.range) }
+  public func previousMatch() { previous(before: currentResult?.current?.range) }
 
   /// Re-counts after the text changed, staying on the current match and leaving the caret where the
   /// person types. A replacement in flight already searches again when it lands.
@@ -206,12 +216,13 @@ public final class EditorFindController {
     // A search the person asked for still goes to its match.
     if let going { return search(from: going.from, direction: going.direction, debounce: true) }
     search(
-      from: result?.current?.range.start ?? anchor, direction: .next, debounce: true, moving: false)
+      from: currentResult?.current?.range.start ?? anchor, direction: .next, debounce: true,
+      moving: false)
   }
 
   /// Replaces the current match and moves on to the next one.
   public func replaceCurrent() {
-    guard let current = result?.current else { return }
+    guard let current = currentResult?.current else { return }
     perform(range: current.range)
   }
 
@@ -231,7 +242,7 @@ public final class EditorFindController {
     replacing = true
     awaitAnswer(token)
     pending = Task { [weak self, client, fileId] in
-      defer { self?.replacing = false }
+      defer { if self?.generation == token { self?.replacing = false } }
       do {
         let replaced = try await client.replaceInEditorFile(
           fileId, query: query, replacement: replacement, range: range)
@@ -252,6 +263,7 @@ public final class EditorFindController {
     pending?.cancel()
     generation += 1
     let token = generation
+    replacing = false
     going = moving && !query.isEmpty ? (from, direction) : nil
     waiting?.cancel()
     guard !query.isEmpty else {
@@ -285,6 +297,7 @@ public final class EditorFindController {
     answered()
     going = nil
     result = found
+    isOutdated = false
     problem = nil
     if let start = found.current?.range.start { anchor = start }
   }

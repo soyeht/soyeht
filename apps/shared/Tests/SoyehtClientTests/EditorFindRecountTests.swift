@@ -96,5 +96,142 @@
       try await until { find.problem != nil }
       #expect(find.status == ClientFailure.timeout.localizedDescription)
     }
+
+    private func holdFirst(_ target: RequestMethod, on client: EngineClient) throws -> HeldRead {
+      let hold = HeldRead()
+      let engine = try #require(client.requestStub)
+      var held = false
+      client.requestStub = { method, params in
+        if method == target, !held {
+          held = true
+          try await hold.hold()
+        }
+        return try await engine(method, params)
+      }
+      return hold
+    }
+
+    private struct FakeReplace: Encodable {
+      let file: FileDocument
+      let replaced: UInt32
+      let cursor: TextPosition
+      let changedLines: [UInt32]
+    }
+
+    @Test func nothingIsReplacedByTheMatchesOfOtherWords() async throws {
+      let surface = try await CaretSurface(numberedLines(100))
+      let find = find("line 11", on: surface)
+      find.patience = .seconds(10)
+      try await until { find.hasMatches }
+      let hold = try holdFirst(.fileFind, on: surface.engine.client)
+      find.replacement = "X"
+      find.setQuery("line 81")
+      try await until { hold.isAsked }
+      #expect(find.status == "1 of 1")
+      #expect(!find.hasMatches)
+      let pending = find.pending
+      find.replaceCurrent()
+      find.replaceAll()
+      #expect(find.pending == pending)
+      // Return looks for the new words at once.
+      find.nextMatch()
+      hold.resume()
+      try await until { find.hasMatches }
+      #expect(find.result?.current?.range.start.line == 80)
+      find.setOptions(EditorFindOptions(caseSensitive: true))
+      #expect(find.status == "1 of 1")
+      #expect(!find.hasMatches)
+      try await until { find.hasMatches }
+    }
+
+    @Test func cancelledReplaceDoesNotLetRefreshCancelNextReplace() async throws {
+      let surface = try await CaretSurface(numberedLines(100))
+      let find = find("line 1", on: surface)
+      try await until { find.hasMatches }
+      let client = surface.engine.client
+      let file = try #require(client.editorFiles["file-1"]?.file)
+      let engine = try #require(client.requestStub)
+      let (first, second) = (HeldRead(), HeldRead())
+      var (replaces, replaced) = (0, false)
+      client.requestStub = { method, params in
+        if method == .fileReplace {
+          replaces += 1
+          if replaces == 1 {
+            try await first.hold()
+            throw CancellationError()
+          }
+          if replaces == 2 {
+            try await second.hold()
+            replaced = true
+            return try .encoded(
+              FakeReplace(
+                file: file, replaced: 1, cursor: TextPosition(line: 0, column: 6),
+                changedLines: []))
+          }
+        }
+        if method == .fileFind, replaced {
+          let range = SoyehtProtocol.TextRange(
+            start: TextPosition(line: 9, column: 0), end: TextPosition(line: 9, column: 6))
+          return try .encoded(
+            FileFindResult(
+              revision: file.revision, total: 1, current: FileFindMatch(index: 0, range: range),
+              visible: []))
+        }
+        return try await engine(method, params)
+      }
+      find.replacement = "DONE"
+      find.replaceCurrent()
+      try await until { first.isAsked }
+      let task1 = try #require(find.pending)
+      find.replaceCurrent()
+      let task2 = try #require(find.pending)
+      first.resume()
+      await task1.value
+      try await until { second.isAsked }
+      find.refresh()
+      second.resume()
+      await task2.value
+      surface.draw()
+      #expect(surface.position == [9, 0])
+      #expect(find.result?.current?.range.start.line == 9)
+    }
+
+    @Test func scrollingToLandingPageDuringFindStillFetchesVisibleMatches() async throws {
+      let surface = try await CaretSurface(numberedLines(100))
+      let client = surface.engine.client
+      let base = try #require(client.editorFiles["file-1"]?.viewport)
+      let page0 = FileReadResult(
+        file: base.file, source: .buffer, fromLine: 0, toLine: 50,
+        lines: Array(base.lines[0..<50]))
+      let page1 = FileReadResult(
+        file: base.file, source: .buffer, fromLine: 50, toLine: 100,
+        lines: Array(base.lines[50..<100]))
+      let engine = try #require(client.requestStub)
+      let hold = HeldRead()
+      var (reads, finds) = (0, 0)
+      client.requestStub = { method, params in
+        if method == .fileRead {
+          reads += 1
+          return try .encoded(reads == 1 ? page0 : page1)
+        }
+        if method == .fileFind {
+          finds += 1
+          if finds == 1 { try await hold.hold() }
+        }
+        return try await engine(method, params)
+      }
+      try await client.reloadEditorPage("file-1", showing: 0)
+      let query = EditorFindOptions().query("line 81")
+      let searching = Task {
+        try await client.findInEditorFile(
+          "file-1", query: query, from: TextPosition(line: 0, column: 0), direction: .next)
+      }
+      try await until { hold.isAsked }
+      try await client.reloadEditorPage("file-1", showing: 80)
+      hold.resume()
+      let found = try await searching.value
+      #expect(finds == 2)
+      #expect(found.current?.range.start.line == 80)
+    }
   }
 #endif
