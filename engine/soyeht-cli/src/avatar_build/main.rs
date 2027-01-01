@@ -56,7 +56,7 @@ fn main() {
         Ok(())
     });
     if let Err(error) = told {
-        eprintln!("{}", error.report());
+        soyeht_cli::report_error(&error);
         std::process::exit(1);
     }
 }

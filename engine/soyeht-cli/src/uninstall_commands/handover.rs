@@ -134,7 +134,8 @@ pub(super) fn hand_over(
         detached::discard(&log);
         return Err(error);
     }
-    writeln!(out, "{}", announcement(waits, &log))?;
+    // ignored: the detached uninstall is already running; a closed stderr does not undo it.
+    let _ = writeln!(out, "{}", announcement(waits, &log));
     Ok(json!({ "handedOver": true, "log": log }))
 }
 

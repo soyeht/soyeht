@@ -255,6 +255,16 @@ fn write_line_to(mut writer: impl Write, line: &str) -> io::Result<bool> {
     }
 }
 
+/// Writes `error`'s report to standard error without panicking on a closed pipe.
+pub fn report_error(error: &Error) {
+    report_error_to(io::stderr().lock(), error);
+}
+
+fn report_error_to(writer: impl Write, error: &Error) {
+    // ignored: the command is already exiting with a failure status.
+    let _ = write_line_to(writer, &error.report().to_string());
+}
+
 /// Whether `method` is sent again after `error`. Long-budget requests that timed out are not
 /// retried: each new wait would be as long and the engine may already be finishing the first.
 fn may_ask_again(method: &str, error: &Error) -> bool {
@@ -356,6 +366,13 @@ mod tests {
         let error =
             write_line_to(FailingWriter(io::ErrorKind::PermissionDenied), "ok").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+
+        let mut err_out = Vec::new();
+        let failed = Error::MissingArgument;
+        report_error_to(&mut err_out, &failed);
+        assert_eq!(err_out, format!("{}\n", failed.report()).as_bytes());
+        report_error_to(FailingWriter(io::ErrorKind::BrokenPipe), &failed);
+        report_error_to(FailingWriter(io::ErrorKind::PermissionDenied), &failed);
     }
 
     #[test]

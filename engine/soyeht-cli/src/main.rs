@@ -180,7 +180,7 @@ fn run(hook: &mut bool) -> Result<Output> {
 }
 
 fn fail(error: &Error) -> ! {
-    eprintln!("{}", error.report());
+    soyeht_cli::report_error(error);
     std::process::exit(1);
 }
 

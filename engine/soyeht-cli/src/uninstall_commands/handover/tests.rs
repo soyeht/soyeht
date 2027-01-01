@@ -268,3 +268,36 @@ fn with_a_window_open_the_terminal_is_not_said_to_close_shortly() {
     assert!(waits.contains("Where none can be shown") && waits.ends_with("/state/prod-4.log"));
     assert!(announcement(false, log).contains("close in a few seconds"));
 }
+
+#[test]
+fn a_closed_terminal_after_the_start_still_reports_handed_over() {
+    struct Closed;
+    impl Write for Closed {
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    let terminal = Terminal::new("closed-terminal");
+    let options = Options {
+        delete_data: true,
+        ..Options::default()
+    };
+    let root = &terminal.rig.root;
+    let answer = hand_over(
+        Way::Session,
+        &terminal.rig.layout,
+        &Yes::default(),
+        &options,
+        (
+            &root.join("base"),
+            Path::new("/opt/next/soyeht"),
+            &root.join("logs"),
+        ),
+        (|_| Ok("prod".to_owned()), Closed),
+        |_, _, _| Ok(()),
+    );
+    assert_eq!(answer.unwrap()["handedOver"], json!(true));
+}
