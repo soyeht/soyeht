@@ -114,6 +114,8 @@ impl State {
     /// The messages the engine did not take, once, for the window to put back. A pane that is gone
     /// by now gets nothing, and the person is told.
     pub fn take_returned_prompts(&mut self) -> Vec<ReturnedPrompt> {
+        let open = |pane_id: &String| self.panes.iter().any(|pane| pane.pane_id == *pane_id);
+        self.restored_text.retain(|pane_id, _| open(pane_id));
         let (returned, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.returned_prompts)
             .into_iter()
             .partition(|held| self.pane(&held.pane_id).is_some());
@@ -121,6 +123,23 @@ impl State {
             self.report_prompt_not_sent();
         }
         returned
+    }
+
+    /// The composer's text once `returned` is back in front of `newer`: after the messages sent
+    /// before it that came back earlier, when the person left those as they were.
+    pub fn restored(&mut self, returned: &ReturnedPrompt, newer: &str) -> String {
+        let earlier = self.restored_text.remove(&returned.pane_id);
+        let untouched = earlier.as_deref().and_then(|earlier| {
+            let rest = newer.strip_prefix(earlier)?;
+            let rest = rest
+                .strip_prefix("\n\n")
+                .or(rest.is_empty().then_some(""))?;
+            Some((returned_text(earlier, &returned.typed), rest))
+        });
+        let (front, rest) = untouched.unwrap_or_else(|| (returned.typed.clone(), newer));
+        let text = returned_text(&front, rest);
+        self.restored_text.insert(returned.pane_id.clone(), front);
+        text
     }
 }
 
@@ -330,5 +349,26 @@ mod tests {
             staged.notice().is_some(),
             "the person is told what did not fit"
         );
+    }
+
+    #[test]
+    fn messages_that_fail_one_by_one_come_back_in_the_order_they_were_sent() {
+        let mut state = connected(&[("a", "agent")]);
+        let sent = ["first", "second", "third"].map(|typed| {
+            let Submission::Send(command) = state.submit_prompt("a", typed, Vec::new()) else {
+                panic!("{typed} sent");
+            };
+            command
+        });
+        let mut comes_back = |command: &Command, newer: &str| {
+            state.apply(command.failure(&Error::Disconnected).unwrap());
+            let returned = state.take_returned_prompts().remove(0);
+            state.restored(&returned, newer)
+        };
+        let text = comes_back(&sent[0], "newer");
+        assert_eq!(text, "first\n\nnewer");
+        assert_eq!(comes_back(&sent[1], &text), "first\n\nsecond\n\nnewer");
+        // What the person changed meanwhile is theirs: the next one goes in front of it.
+        assert_eq!(comes_back(&sent[2], "edited"), "third\n\nedited");
     }
 }

@@ -165,6 +165,7 @@ pub struct State {
     failed_start: Option<NewAgent>,
     /// The messages the engine did not take, until the window puts them back in their composers.
     pub(crate) returned_prompts: Vec<crate::composer::ReturnedPrompt>,
+    pub(crate) restored_text: HashMap<String, String>,
     /// Panes closed since the last snapshot. The engine may still announce one more update
     /// about a pane as it closes; it must not bring the pane back.
     closed: HashSet<String>,
@@ -229,6 +230,7 @@ impl Default for State {
             starts: HashMap::new(),
             failed_start: None,
             returned_prompts: Vec::new(),
+            restored_text: HashMap::new(),
             closed: HashSet::new(),
             terminal_messages: crate::terminal_messages::Track::default(),
             pending: returns::Pending::default(),
