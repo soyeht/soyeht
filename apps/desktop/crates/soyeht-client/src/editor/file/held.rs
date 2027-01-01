@@ -114,6 +114,9 @@ impl EditorFile {
             }
             return Vec::new();
         }
+        if action != Action::Save {
+            self.search.keep_caret();
+        }
         // Said when the key is pressed: one that waits for a jump was pressed before a close
         // that comes after it, and doing it later calls nothing off.
         if action.types() {

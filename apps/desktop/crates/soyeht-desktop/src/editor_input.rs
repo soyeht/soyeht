@@ -415,7 +415,7 @@ impl Workbench {
             .editors
             .file_of_pane_mut(pane_id)
             .map(|file| {
-                let from = file.selection.range().start;
+                let from = file.target_selection().range().start;
                 file.find(query, from, true)
             })
             .unwrap_or_default();
@@ -457,11 +457,12 @@ impl Workbench {
             self.open_find(pane_id);
             return Vec::new();
         };
+        self.panes.of(pane_id).editor.find.open = true;
         self.state
             .editors
             .file_of_pane_mut(pane_id)
             .map(|file| {
-                let range = file.selection.range();
+                let range = file.target_selection().range();
                 let from = if forward { range.end } else { range.start };
                 file.find(query, from, forward)
             })

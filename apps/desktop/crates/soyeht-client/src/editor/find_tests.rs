@@ -2,7 +2,12 @@
 
 use super::{
     Because, EditorCommand, EditorEvent, Unsent,
-    tests::{caret, doc, open, page_text, read, sent, snapshot, type_text, written},
+    conflict_tests::conflict,
+    selection::Motion,
+    tests::{
+        caret, doc, open, open_full_page, page_text, read, saved, sent, snapshot, type_text,
+        written,
+    },
 };
 use crate::{
     Command, Effect, Error, Event, State,
@@ -47,17 +52,23 @@ fn asked(effects: &[Effect]) -> Option<(u64, String, TextPosition, bool)> {
 
 /// The engine's answer to the search of `effects`: match `index` of 2, three letters at `column`.
 fn found(state: &mut State, effects: &[Effect], index: u32, column: u32) -> Vec<Effect> {
+    found_on(state, effects, index, 0, column)
+}
+
+fn found_on(
+    state: &mut State,
+    effects: &[Effect],
+    index: u32,
+    line: u32,
+    column: u32,
+) -> Vec<Effect> {
     let (seq, ..) = asked(effects).expect("a search");
+    let at = |column: u32| json!({"line": line, "column": column});
     state.apply(Event::Editor(EditorEvent::Found {
         seq,
         file_id: "main".into(),
-        result: serde_json::from_value(json!({
-            "revision": "1", "total": 2,
-            "current": {"index": index, "range": {
-                "start": {"line": 0, "column": column},
-                "end": {"line": 0, "column": column + 3}}},
-            "visible": []
-        }))
+        result: serde_json::from_value(json!({"revision": "1", "total": 2, "visible": [],
+            "current": {"index": index, "range": {"start": at(column), "end": at(column + 3)}}}))
         .unwrap(),
     }))
 }
@@ -426,4 +437,80 @@ fn a_search_waiting_for_edits_waits_and_still_selects_its_match() {
     let file = state.editors.file_of_pane("e1").unwrap();
     assert_eq!(file.selection.range().start, at(9));
     assert_eq!(caret(&state), at(12));
+}
+
+#[test]
+fn moving_clicking_or_typing_during_a_jump_keeps_the_caret_from_a_search() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    state.editors.click("e1", at(1), false);
+    found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (Some((0, 2)), None));
+    assert_eq!(caret(&state), at(1));
+
+    let mut state = open(&[") two"], 1);
+    let first = search(&mut state, "two", true);
+    type_text(&mut state, ")");
+    assert_eq!(caret(&state), at(1));
+    found(&mut state, &first, 0, 2);
+    assert_eq!(caret(&state), at(1));
+
+    let mut state = open_full_page();
+    let first = search(&mut state, "l3000", true);
+    state.editors.motion("e1", Motion::DocumentEnd, false);
+    type_text(&mut state, "hi");
+    assert!(sent(&found_on(&mut state, &first, 0, 3000, 0)).is_empty());
+    let texts: Vec<String> = (4499..5000).map(|line| format!("l{line}")).collect();
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    state.apply(read("main", "e1", 1, 4499, &refs, 5000));
+    assert_eq!(
+        caret(&state),
+        TextPosition {
+            line: 4999,
+            column: 7
+        }
+    );
+    assert_eq!(page_text(&state).last().unwrap(), "l4999hi");
+}
+
+#[test]
+fn a_stale_search_between_an_external_change_and_its_page_is_ignored() {
+    let mut state = file();
+    let first = search(&mut state, "two", true);
+    state.apply(saved("main", "e1", 2, 1));
+    // Stale answer from revision 1 arrives before the reloaded page.
+    found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (None, None));
+    assert_eq!(caret(&state), at(0));
+    let again = state.apply(read("main", "e1", 2, 0, &["one two three two"], 1));
+    found(&mut state, &again, 1, 14);
+    assert_eq!(bar(&state), (Some((1, 2)), None));
+    assert_eq!(caret(&state), at(17));
+    // The page does not come: the bar says why, and waits no longer.
+    search(&mut state, "three", true);
+    let reading = state.apply(saved("main", "e1", 3, 1));
+    let refused = sent(&reading)
+        .into_iter()
+        .find_map(|command| match command {
+            EditorCommand::Read { .. } => Command::Editor(command).failure(&Error::Busy),
+            _ => None,
+        });
+    state.apply(refused.expect("the page is asked for"));
+    let bar = state.editors.file_of_pane("e1").unwrap();
+    assert!(bar.search.problem.is_some() && bar.search.pending().is_none());
+}
+
+#[test]
+fn editing_offline_or_a_conflict_while_searching_reports_the_held_search() {
+    let mut state = counted();
+    state.editors.connection_lost();
+    type_text(&mut state, "x");
+    let gone = Error::Disconnected.to_string();
+    assert_eq!(bar(&state), (None, Some(gone.as_str())));
+
+    let mut state = file();
+    type_text(&mut state, "x");
+    assert_eq!(asked(&search(&mut state, "two", true)), None);
+    state.apply(conflict(2));
+    assert_eq!(bar(&state), (None, Some(EDITOR_EDITS_HELD)));
 }

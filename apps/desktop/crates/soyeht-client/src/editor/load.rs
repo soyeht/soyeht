@@ -214,6 +214,7 @@ impl Editors {
             .map(|file| {
                 let mut effects = file.read_failed(from_line, too_large);
                 effects.extend(file.page_not_read(reason));
+                file.search_not_read(reason);
                 effects
             })
             .unwrap_or_default();

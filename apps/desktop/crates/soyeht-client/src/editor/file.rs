@@ -318,6 +318,7 @@ impl EditorFile {
         }
         let start = self.start();
         self.reading = None;
+        self.search.wait_for_page();
         self.read(start)
     }
 
@@ -495,10 +496,10 @@ impl EditorFile {
             self.selection = Selection::caret(caret.clone());
         }
         self.reveal = true;
+        self.search.keep_caret();
         if plan.edits.is_empty() {
             return Vec::new();
         }
-        self.search.keep_caret();
         let delta: i64 = plan
             .replacements
             .iter()
@@ -517,7 +518,9 @@ impl EditorFile {
         self.queue
             .push(&plan.edits, &page.revision, &self.doc.disk_revision);
         self.text_changed();
-        self.flush()
+        let effects = self.flush();
+        self.search_held();
+        effects
     }
 
     /// A read did not come. A file that got shorter than the page's first line refuses it, and
@@ -684,6 +687,7 @@ impl EditorFile {
             Some(cursor) => {
                 let start = self.wait_for(Selection::caret(cursor));
                 self.reading = None;
+                self.search.wait_for_page();
                 self.read(start)
             }
             None => self.reread(),
@@ -704,6 +708,7 @@ impl EditorFile {
             Selection::selecting(within(&self.selection.anchor), within(&self.selection.head));
         self.pending = Some((start, target));
         self.reading = None;
+        self.search.wait_for_page();
         self.read(start)
     }
 
