@@ -7,9 +7,11 @@ import Testing
 /// What the sheet of "Move to…" shows and does, with no window: the cases of `sheet/tests.rs` of
 /// the Windows and Linux app.
 
-private func workspace(_ id: String, origin: String? = nil) -> MoveWorkspace {
+private func workspace(
+  _ id: String, origin: String? = nil, trust: ProjectTrust = .trusted
+) -> MoveWorkspace {
   MoveWorkspace(
-    workspaceId: id, name: id, folder: "/work/\(id)", trust: .trusted, harness: .ready,
+    workspaceId: id, name: id, folder: "/work/\(id)", trust: trust, harness: .ready,
     origin: origin)
 }
 
@@ -390,5 +392,49 @@ struct MoveSheetTests {
   func family() {
     let named = Set(RequestMethod.allCases.filter { $0.rawValue.hasPrefix("move.") })
     #expect(RequestMethod.moveFamily == named)
+  }
+
+  @Test("an untrusted workspace stays listed with its words, is not preselected, and cannot move")
+  func untrustedWorkspace() throws {
+    let base = checked()
+    let target = MoveTargetCheckResult(
+      ready: true, refusals: [],
+      workspaces: [
+        workspace("untrusted", trust: .undecided),
+        workspace("trusted", trust: .trusted),
+      ],
+      otherOrigins: [
+        workspace("fork", origin: "https://fork.example/repo", trust: .restricted)
+      ])
+    var sheet = newSheet()
+    ready(&sheet, 0, MoveChecked(summary: base.summary, warnings: [], target: target))
+
+    #expect(sheet.projects.count == 3)
+    #expect(sheet.project == 1)
+    #expect(sheet.canMove)
+    #expect(sheet.choice?.choice.workspaceId == "trusted")
+
+    let untrustedNotice = MoveWords.fill(
+      ClientPolicy.moveRefusalFolderNotTrusted, [("machine", "Linux box")])
+    #expect(sheet.projectLines(sheet.projects[0]) == ["/work/untrusted", untrustedNotice])
+
+    sheet.chooseProject(0)
+    #expect(!sheet.canMove)
+    #expect(sheet.choice == nil)
+    #expect(sheet.trustNotice == nil)
+
+    sheet.chooseProject(2)
+    sheet.confirmSameRepository = true
+    #expect(!sheet.canMove)
+    #expect(sheet.choice == nil)
+    #expect(sheet.projectLines(sheet.projects[2]).contains(untrustedNotice))
+
+    let onlyUntrusted = MoveTargetCheckResult(
+      ready: true, refusals: [],
+      workspaces: [workspace("untrusted", trust: .undecided)], otherOrigins: [])
+    var none = newSheet()
+    ready(&none, 0, MoveChecked(summary: base.summary, warnings: [], target: onlyUntrusted))
+    #expect(none.project == nil)
+    #expect(!none.canMove)
   }
 }

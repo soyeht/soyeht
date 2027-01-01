@@ -384,6 +384,114 @@ struct MoveBehaviourTests {
     #expect(calls(rig, containing: "target move.start") == 3)
     #expect(!told.reports.withLock { $0 }.contains(.unreachable(.target)))
   }
+
+  @Test("invalid_params during copy follows a target another window advanced instead of pausing")
+  func copyInvalidParamsFollowsAdvancedTarget() async throws {
+    final class PutRejectingTarget: MoveMachine {
+      let inner: MoveEngine
+      let nextState: MoveState
+      let puts = OSAllocatedUnfairLock(initialState: 0)
+      init(_ inner: MoveEngine, nextState: MoveState) {
+        self.inner = inner
+        self.nextState = nextState
+      }
+      var capabilities: [String]? { get async { await inner.capabilities } }
+      func call(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
+        try await inner.call(method, params)
+      }
+      func download(_ method: RequestMethod, _ params: JsonValue) async throws
+        -> (JsonValue, Data)
+      {
+        try await inner.download(method, params)
+      }
+      func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent? {
+        await inner.nextUpdate(moveId: moveId, within: within)
+      }
+      func preparedManifest(moveId: String) -> MoveManifest? {
+        inner.preparedManifest(moveId: moveId)
+      }
+      func upload(_ method: RequestMethod, _ params: JsonValue, bytes: Data) async throws
+        -> JsonValue
+      {
+        puts.withLock { $0 += 1 }
+        inner.state.withLock { $0.state = nextState }
+        throw remote(.invalid_params, nil, .target)
+      }
+    }
+
+    let (rig, scenario) = try makeRig(
+      "{\"start\": {\"source\": \"prepared\", \"target\": \"receiving\"}}")
+    let advanced = PutRejectingTarget(rig.target, nextState: .arrived)
+    let outcome = await customCarrier(source: rig.source, target: advanced, rig: rig).finish(
+      MoveControl(), moveId: "move-1", choice: moveChoice(scenario), decision: .finish)
+    expectMoved(outcome, to: scenario["arrival"]["paneId"].string ?? "")
+    #expect(advanced.puts.withLock { $0 } <= Int(ClientPolicy.movePartsInFlight))
+
+    let (badRig, badScenario) = try makeRig(
+      "{\"start\": {\"source\": \"prepared\", \"target\": \"receiving\"}}")
+    let rejected = PutRejectingTarget(badRig.target, nextState: .receiving)
+    let failed = await customCarrier(source: badRig.source, target: rejected, rig: badRig).finish(
+      MoveControl(), moveId: "move-1", choice: moveChoice(badScenario), decision: .finish)
+    guard case .stopped(.failed("invalid_params"), true) = failed else {
+      Issue.record("expected stopped(.failed(invalid_params)), got \(failed)")
+      return
+    }
+    #expect(rejected.puts.withLock { $0 } <= Int(ClientPolicy.movePartsInFlight))
+  }
+
+  @Test("invalid_params on move.receive or lacks follows an advanced target without cancelling")
+  func receiveInvalidParamsFollowsAdvancedTarget() async throws {
+    final class ReceiveAdvancingTarget: MoveMachine {
+      let inner: MoveEngine
+      let failOn: Int
+      let receives = OSAllocatedUnfairLock(initialState: 0)
+      init(_ inner: MoveEngine, failOn: Int) {
+        self.inner = inner
+        self.failOn = failOn
+      }
+      var capabilities: [String]? { get async { await inner.capabilities } }
+      func preparedManifest(moveId: String) -> MoveManifest? {
+        inner.preparedManifest(moveId: moveId)
+      }
+      func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent? {
+        await inner.nextUpdate(moveId: moveId, within: within)
+      }
+      func download(_ m: RequestMethod, _ p: JsonValue) async throws -> (JsonValue, Data) {
+        try await inner.download(m, p)
+      }
+      func upload(_ m: RequestMethod, _ p: JsonValue, bytes: Data) async throws -> JsonValue {
+        try await inner.upload(m, p, bytes: bytes)
+      }
+      func call(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
+        if method == .moveReceive, nextIndex(receives) + 1 == failOn {
+          inner.state.withLock { $0.state = .arrived }
+          throw remote(.invalid_params, nil, .target)
+        }
+        return try await inner.call(method, params)
+      }
+    }
+
+    for failOn in [1, 2] {
+      let (rig, scenario) = try makeRig(
+        "{\"start\": {\"source\": \"prepared\", \"target\": \"receiving\"}}")
+      let target = ReceiveAdvancingTarget(rig.target, failOn: failOn)
+      let outcome = await customCarrier(source: rig.source, target: target, rig: rig).finish(
+        MoveControl(), moveId: "move-1", choice: moveChoice(scenario), decision: .finish)
+      expectMoved(outcome, to: scenario["arrival"]["paneId"].string ?? "")
+      #expect(calls(rig, containing: "move.cancel") == 0)
+    }
+  }
+
+  @Test("cancelMove reports moved when target already started and source is released or gone")
+  func cancelMoveReportsMovedWhenTargetStarted() async throws {
+    for sourceState in ["\"released\"", "null"] {
+      let (rig, scenario) = try makeRig(
+        "{\"start\": {\"source\": \(sourceState), \"target\": \"started\"}}")
+      let outcome = await moveCarrier(rig).finish(
+        MoveControl(), moveId: "move-1", choice: moveChoice(scenario), decision: .cancel)
+      expectMoved(outcome, to: scenario["arrival"]["paneId"].string ?? "")
+    }
+  }
 }
 
 private func update(_ moveId: String, _ state: String, _ id: Int = 1) -> JsonValue {

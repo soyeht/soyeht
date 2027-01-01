@@ -294,3 +294,51 @@ private func pairStartPayload(remote: Bool? = nil) -> JsonValue {
   #expect(client.pairingSheetCode == .failed)
   #expect(client.pairingStart.notice?.message == PairingCopy.codeExpired)
 }
+
+@MainActor @Test func reachabilityDuringInFlightPairingStartRefreshesAndDropsStaleReply()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/pairing-inflight-reachability.sock")
+  client.waitForPairingExpiry = { _ in false }
+  var firstReply: CheckedContinuation<JsonValue, any Error>?
+  var firstStarted: CheckedContinuation<Void, Never>?
+  var starts = 0
+  client.requestStub = { method, _ in
+    guard method == .devicePairStart else { throw ClientFailure.invalidFrame }
+    starts += 1
+    if starts == 1 {
+      firstStarted?.resume()
+      firstStarted = nil
+      return try await withCheckedThrowingContinuation { firstReply = $0 }
+    }
+    return pairStartPayload(remote: true)
+  }
+
+  let first = client.beginPairing()
+  if firstReply == nil { await withCheckedContinuation { firstStarted = $0 } }
+  try client.applyReachability(.encoded(EngineReachability(remote: true)))
+  firstReply?.resume(returning: pairStartPayload(remote: false))
+  await first.value
+  try await waitUntil { client.pairCode != nil }
+  #expect(starts == 2)
+  #expect(client.reachability?.remote == true)
+  #expect(client.pairCode?.reachability?.remote == true)
+
+  // Closing while a start is in flight clears the flag so later reachability does not restart.
+  var secondReply: CheckedContinuation<JsonValue, any Error>?
+  var secondStarted: CheckedContinuation<Void, Never>?
+  client.requestStub = { method, _ in
+    guard method == .devicePairStart else { throw ClientFailure.invalidFrame }
+    starts += 1
+    secondStarted?.resume()
+    secondStarted = nil
+    return try await withCheckedThrowingContinuation { secondReply = $0 }
+  }
+  let closed = client.beginPairing()
+  if secondReply == nil { await withCheckedContinuation { secondStarted = $0 } }
+  client.closePairingSheet()
+  try client.applyReachability(.encoded(EngineReachability(remote: true)))
+  #expect(starts == 3)
+  secondReply?.resume(returning: pairStartPayload(remote: true))
+  await closed.value
+}

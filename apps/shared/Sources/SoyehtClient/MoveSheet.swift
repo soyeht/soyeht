@@ -165,7 +165,7 @@ public struct MoveSheet: Sendable {
       + checked.target.otherOrigins.map { MoveProject(workspace: $0, otherOrigin: true) }
   }
 
-  /// The folder of `project`, and when it is over another origin, what origin it has.
+  /// The folder of `project`, its origin when different, and its trust refusal when untrusted.
   public func projectLines(_ project: MoveProject) -> [String] {
     var lines = [project.workspace.folder]
     if project.otherOrigin {
@@ -174,15 +174,19 @@ public struct MoveSheet: Sendable {
           ClientPolicy.moveDifferentOrigin,
           [("machine", chosenName), ("origin", project.workspace.origin ?? "")]))
     }
+    if project.workspace.trust != .trusted {
+      lines.append(
+        MoveWords.fill(ClientPolicy.moveRefusalFolderNotTrusted, [("machine", chosenName)]))
+    }
     return lines
   }
 
-  /// Chooses a computer; its first project is the choice until the person picks another.
+  /// Chooses a computer; its first trusted project is the choice until the person picks another.
   public mutating func choose(_ index: Int) {
     guard candidates.indices.contains(index), isChoosing else { return }
     chosen = index
     confirmSameRepository = false
-    project = (checked != nil && !projects.isEmpty) ? 0 : nil
+    project = projects.firstIndex { $0.workspace.trust == .trusted }
     // No project of the repository there, and the computer can clone it: that is the choice.
     cloneIt = project == nil && canClone
     if let checked { continueWork = checked.summary.turnRunning }
@@ -232,16 +236,20 @@ public struct MoveSheet: Sendable {
   /// The agent's turn runs, so the move stops it first and the sheet says so.
   public var turnRunning: Bool { checked?.summary.turnRunning == true }
 
+  private var chosenTrusted: Bool {
+    project.flatMap { projects[safe: $0] }?.workspace.trust == .trusted
+  }
+
   /// What the sheet says before "Move": the copy is trusted on the computer like the folder it comes
   /// from (contract 26, section 7.1). `trustWorktree` is sent only with this said.
   public var trustNotice: String? {
-    guard project != nil || cloneIt else { return nil }
+    guard chosenTrusted || cloneIt else { return nil }
     return MoveWords.fill(ClientPolicy.moveTrustNotice, [("machine", chosenName)])
   }
 
   /// Whether "Move" does something.
   public var canMove: Bool {
-    isChoosing && (project != nil || cloneIt) && (!needsConfirmation || confirmSameRepository)
+    isChoosing && (chosenTrusted || cloneIt) && (!needsConfirmation || confirmSameRepository)
       && (!turnRunning || stopTurn)
   }
 

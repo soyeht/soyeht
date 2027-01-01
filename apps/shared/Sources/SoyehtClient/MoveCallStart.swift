@@ -234,6 +234,8 @@ extension MoveCall {
         next = await release(run, target != nil ? .both : .source, moveCancelled())
       } else if let state = target?.state, !isFinal(state) {
         next = await releaseTarget(run, moveCancelled())
+      } else if let target, target.state == .started {
+        next = .end(.moved(moveStartedArrival(run.arrival, MoveSeen(target))))
       } else {
         next = .end(moveCancelled())
       }

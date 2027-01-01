@@ -190,7 +190,7 @@ extension MoveCall {
     case .success(let received):
       run.missing = received.missing
       return .go(.copy)
-    case .failure(let halt): return await undo(run, .target, halt)
+    case .failure(let halt): return await undoOrFollowTarget(&run, halt)
     }
   }
 
@@ -216,19 +216,22 @@ extension MoveCall {
       }
     }
     switch seen {
-    case .success(let seen):
-      switch seen.state {
-      case .arrived:
-        run.arrival = moveArrivalOf(seen)
-        return .go(.commit)
-      case .starting:
-        run.arrival = moveArrivalOf(seen)
-        return .go(.waitStarted)
-      case .started: return .end(.moved(moveStartedArrival(run.arrival, seen)))
-      // The target cancelled itself: only the source still holds the move.
-      default: return await release(run, .source, moveOutcomeOfRelease(.target, seen))
-      }
+    case .success(let seen): return await afterMaterialize(&run, seen)
     case .failure(let halt): return await undo(run, .target, halt)
+    }
+  }
+
+  func afterMaterialize(_ run: inout MoveRun, _ seen: MoveSeen) async -> MoveNext {
+    switch seen.state {
+    case .arrived:
+      run.arrival = moveArrivalOf(seen)
+      return .go(.commit)
+    case .starting:
+      run.arrival = moveArrivalOf(seen)
+      return .go(.waitStarted)
+    case .started: return .end(.moved(moveStartedArrival(run.arrival, seen)))
+    // The target cancelled itself: only the source still holds the move.
+    default: return await release(run, .source, moveOutcomeOfRelease(.target, seen))
     }
   }
 

@@ -68,16 +68,42 @@ extension MoveCall {
       if let failure = await copyRound(run, round, manifest, missing) {
         switch failure {
         case .exhausted: return .end(.paused(.copying))
-        case .halt(let halt): return await undo(run, .target, halt)
+        case .halt(let halt): return await undoOrFollowTarget(&run, halt)
         }
       }
       switch await lacks(run, manifest, round) {
       case .success(let lacking): missing = lacking
-      case .failure(let halt): return await undo(run, .target, halt)
+      case .failure(let halt): return await undoOrFollowTarget(&run, halt)
       }
     }
     if missing.isEmpty { return .go(.materialize) }
     return await release(run, .both, .stopped(cause: .artifactHash, tryAgain: true))
+  }
+
+  /// Follows a target another window already advanced past `receiving` on `invalid_params`,
+  /// otherwise undoes the failed step.
+  func undoOrFollowTarget(_ run: inout MoveRun, _ halt: MoveHalt) async -> MoveNext {
+    if case .failed(let machineFailure) = halt, machineFailure.isInvalidParams,
+      let next = await targetAdvanced(&run)
+    {
+      return next
+    }
+    return await undo(run, .target, halt)
+  }
+
+  /// Checks whether the target moved past `receiving` (another window finished copying) so this
+  /// run follows it instead of cancelling it.
+  private func targetAdvanced(_ run: inout MoveRun) async -> MoveNext? {
+    guard case .success(.some(let info)) = await status(.target, run.moveId, .times(0)) else {
+      return nil
+    }
+    switch info.state {
+    case .received: return .go(.materialize)
+    case .materializing: return .go(.waitMaterialized)
+    case .arrived, .starting, .started, .cancelled:
+      return await afterMaterialize(&run, MoveSeen(info))
+    default: return nil
+    }
   }
 
   /// What the target lacks, from `move.receive`, which it answers again with the same manifest.
@@ -210,10 +236,11 @@ extension MoveCall {
 }
 
 /// A failure of one attempt at a part that another attempt may not have. An engine that no longer
-/// holds the move (`not_found`: it cancelled the move itself, or finished it) ends the move.
+/// holds the move (`not_found`: it cancelled the move itself, or finished it) or rejects the
+/// parameters (`invalid_params`: for example, the move has left `receiving`) ends the copy.
 private func isRetryable(_ failure: MoveMachineFailure) -> Bool {
   switch failure {
-  case .remote: !failure.isNotFound
+  case .remote: !failure.isNotFound && !failure.isInvalidParams
   case .lost, .invalid: true
   case .malformed: false
   }
