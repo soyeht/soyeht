@@ -1,8 +1,12 @@
 use super::{
     ExecutorIdentity, apply_update, events, new_task, ports::TaskStorePort, validate_dependencies,
-    validate_executor,
+    validate_executor, worktree::PROMPT_COMMENTS,
 };
 use crate::{
+    agents::{
+        preparation::prepare_harness,
+        registry::{self, PreparedHarness},
+    },
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -23,6 +27,58 @@ use uuid::Uuid;
 pub(super) fn parameters<T: DeserializeOwned>(params: &Value) -> Result<T> {
     serde_json::from_value(params.clone())
         .map_err(|_| errors::invalid("Task parameters do not match the protocol"))
+}
+
+pub(super) fn settle_created_dispatch(
+    core: &mut Core,
+    workspace: &str,
+    task_id: &str,
+    step: Result<Outcome>,
+) -> Result<Outcome> {
+    match step {
+        Ok(outcome) => outcome.map_reply(to_create_result),
+        Err(error) => created_dispatch_failed(core, workspace, task_id, error),
+    }
+}
+
+fn to_create_result(dispatched: Value) -> Result<Value> {
+    let dispatched: TaskDispatchResult = serde_json::from_value(dispatched)
+        .map_err(|_| errors::internal("Stored task dispatch result is invalid"))?;
+    serde_json::to_value(TaskCreateResult {
+        task: dispatched.task,
+        pane_id: Some(dispatched.pane_id),
+    })
+    .map_err(|_| errors::internal("Task creation result could not be encoded"))
+}
+
+pub(super) fn created_dispatch_failed(
+    core: &mut Core,
+    workspace: &str,
+    task_id: &str,
+    error: errors::Error,
+) -> Result<Outcome> {
+    let item = task(&core.store, workspace, task_id)?;
+    // A dispatch that began goes on by itself, and says what failed (`retry`).
+    let commented = item.owner_pane_id.is_some()
+        || core
+            .store
+            .task_comments(workspace, task_id, None, PROMPT_COMMENTS as u32)
+            .map_err(errors::storage)?
+            .iter()
+            .any(|comment| comment.author == "system");
+    if !commented {
+        let text = format!(
+            "The pane of this task could not start: {}.",
+            errors::wire(error).message
+        );
+        super::notices::comment(core, &item, &text)?;
+    }
+    serde_json::to_value(TaskCreateResult {
+        pane_id: item.owner_pane_id.clone(),
+        task: item,
+    })
+    .map(Outcome::Reply)
+    .map_err(|_| errors::internal("Task creation result could not be encoded"))
 }
 
 pub(super) fn task(store: &impl TaskStorePort, workspace: &str, task_id: &str) -> Result<Task> {
@@ -59,7 +115,7 @@ impl Core {
         params: &Value,
     ) -> Result<Outcome> {
         if method == method::TASK_CREATE {
-            return self.task_create(connection, params, parameters(params)?);
+            return self.task_create_with(connection, params, None);
         }
         self.task_edit(connection, method, params)
             .map(Outcome::Reply)
@@ -232,12 +288,13 @@ impl Core {
         .map_err(|_| errors::internal("Task comments result cannot be encoded"))
     }
 
-    fn task_create(
+    fn task_create_with(
         &mut self,
         connection: &str,
         raw: &Value,
-        params: TaskCreateParams,
+        harness: Option<PreparedHarness>,
     ) -> Result<Outcome> {
+        let params: TaskCreateParams = parameters(raw)?;
         let actor = self.task_actor(connection)?;
         if !matches!(
             actor.role,
@@ -276,7 +333,7 @@ impl Core {
             .is_some();
         if should_dispatch && !repeated {
             // Nothing is stored for a call the dispatch would refuse (contract 03, R24).
-            super::dispatch_checks::preflight(
+            let (preset, _) = super::dispatch_checks::preflight(
                 self,
                 &actor,
                 &template,
@@ -284,6 +341,23 @@ impl Core {
             )?;
             if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
                 crate::agents::chief_panes::require_room(self, chief, &params.workspace_id)?;
+            }
+            let id = super::dispatching::required_harness(&preset)?;
+            if let Some(harness) = &harness {
+                // A task is started by an agent or a rule, never by the person who reads the notice.
+                crate::agents::adapter_consent::require(&self.store, harness.launch(id)?, None)?;
+            } else {
+                let id = id.to_owned();
+                return Ok(prepare_harness(
+                    self,
+                    connection,
+                    method::TASK_CREATE,
+                    raw,
+                    move |directory| registry::prepare(directory, &id),
+                    |core, connection, raw, harness| {
+                        core.task_create_with(connection, raw, Some(harness))
+                    },
+                ));
             }
         }
         let workspace = params.workspace_id.clone();
@@ -299,7 +373,7 @@ impl Core {
         if !should_dispatch {
             return Ok(Outcome::Reply(mutation.result));
         }
-        self.dispatch_created_task(connection, &create_key, mutation.result)
+        self.dispatch_created_task(connection, &create_key, mutation.result, harness)
     }
 
     fn dispatch_created_task(
@@ -307,6 +381,7 @@ impl Core {
         connection: &str,
         create_key: &str,
         result: Value,
+        harness: Option<PreparedHarness>,
     ) -> Result<Outcome> {
         let created: TaskCreateResult = serde_json::from_value(result)
             .map_err(|_| errors::internal("Stored task creation result is invalid"))?;
@@ -320,15 +395,19 @@ impl Core {
         };
         let raw = serde_json::to_value(request)
             .map_err(|_| errors::internal("Task dispatch parameters could not be encoded"))?;
-        self.task_dispatch(connection, &raw)?
-            .map_reply(|dispatched| {
-                let dispatched: TaskDispatchResult = serde_json::from_value(dispatched)
-                    .map_err(|_| errors::internal("Stored task dispatch result is invalid"))?;
-                serde_json::to_value(TaskCreateResult {
-                    task: dispatched.task,
-                    pane_id: Some(dispatched.pane_id),
-                })
-                .map_err(|_| errors::internal("Task creation result could not be encoded"))
+        self.dispatch_for_create(connection, &raw, harness)
+    }
+
+    pub(super) fn dispatch_for_create(
+        &mut self,
+        connection: &str,
+        raw: &Value,
+        harness: Option<PreparedHarness>,
+    ) -> Result<Outcome> {
+        let params: TaskDispatchParams = parameters(raw)?;
+        self.dispatch_with(connection, raw, harness, true)
+            .or_else(|error| {
+                created_dispatch_failed(self, &params.workspace_id, &params.task_id, error)
             })
     }
 

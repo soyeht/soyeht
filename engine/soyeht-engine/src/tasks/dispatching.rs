@@ -28,10 +28,7 @@ use soyeht_store::{
     database::Change,
     tasks::{DispatchCheckpoint, TaskReservation},
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
 /// The executor a dispatch reserves: its preset, its pane, who dispatched it and the mode
@@ -83,18 +80,24 @@ impl Core {
     /// `task.dispatch`. The program of the harness is read off the lock (`prepare_harness`) once the
     /// checks allow the dispatch, and the request is then judged again with it.
     pub(crate) fn task_dispatch(&mut self, connection: &str, raw: &Value) -> Result<Outcome> {
-        self.dispatch_with(connection, raw, None)
+        self.dispatch_with(connection, raw, None, false)
     }
 
-    fn dispatch_with(
+    pub(super) fn dispatch_with(
         &mut self,
         connection: &str,
         raw: &Value,
         harness: Option<PreparedHarness>,
+        for_create: bool,
     ) -> Result<Outcome> {
         let params: TaskDispatchParams = parameters(raw)?;
         if let Some(result) = self.repeated_mutation(connection, method::TASK_DISPATCH, raw)? {
-            return self.continue_dispatch(&params.workspace_id, &params.task_id, result);
+            return self.continue_dispatch(
+                &params.workspace_id,
+                &params.task_id,
+                result,
+                for_create,
+            );
         }
         let actor = self.task_actor(connection)?;
         require_dispatch_role(&actor)?;
@@ -108,7 +111,13 @@ impl Core {
                 method::TASK_DISPATCH,
                 raw,
                 move |directory| registry::prepare(directory, &id),
-                |core, connection, raw, harness| core.dispatch_with(connection, raw, Some(harness)),
+                move |core, connection, raw, harness| {
+                    if for_create {
+                        core.dispatch_for_create(connection, raw, Some(harness))
+                    } else {
+                        core.dispatch_with(connection, raw, Some(harness), false)
+                    }
+                },
             ));
         };
         // The chief's call counts once it passed every check that needs no process.
@@ -129,7 +138,7 @@ impl Core {
                 ceiling,
             },
         )?;
-        self.continue_dispatch(&params.workspace_id, &params.task_id, result)
+        self.continue_dispatch(&params.workspace_id, &params.task_id, result, for_create)
     }
 
     /// Creates this task's worktree off the Core lock when it still needs
@@ -144,11 +153,10 @@ impl Core {
         workspace: &str,
         task_id: &str,
         result: Value,
+        for_create: bool,
     ) -> Result<Outcome> {
         let Some(request) = worktree_step::request(self, workspace, task_id)? else {
-            self.advance_dispatches_for(workspace, task_id)?;
-            retry::failure(self, workspace, task_id)?;
-            return self.reply_with_current_task(workspace, task_id, result);
+            return self.finish_dispatch(workspace, task_id, result, for_create, Ok(()));
         };
         let claimed = super::api::task(&self.store, workspace, task_id)?;
         let (done, outcome) = worktree_step::start(self, &claimed, request)?;
@@ -158,26 +166,36 @@ impl Core {
             move || Ok(done.map(|done| done.wait(WORKTREE_TIMEOUT))),
             move |core, _| {
                 core.apply_background();
-                worktree_step::outcome(&outcome)?;
-                core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
-                retry::failure(core, &claimed.workspace_id, &claimed.task_id)?;
-                core.reply_with_current_task(&claimed.workspace_id, &claimed.task_id, result)
+                let pre = worktree_step::outcome(&outcome);
+                let (ws, id) = (&claimed.workspace_id, &claimed.task_id);
+                core.finish_dispatch(ws, id, result, for_create, pre)
             },
         )))
     }
 
-    fn reply_with_current_task(
-        &self,
+    fn finish_dispatch(
+        &mut self,
         workspace: &str,
         task_id: &str,
         mut result: Value,
+        for_create: bool,
+        pre: Result<()>,
     ) -> Result<Outcome> {
-        if let Some(slot) = result.get_mut("task") {
-            let current = super::api::task(&self.store, workspace, task_id)?;
-            *slot = serde_json::to_value(current)
-                .map_err(|_| errors::internal("Task dispatch result could not be encoded"))?;
+        let step = pre.and_then(|()| {
+            self.advance_dispatches_for(workspace, task_id)?;
+            retry::failure(self, workspace, task_id)?;
+            if let Some(slot) = result.get_mut("task") {
+                let current = super::api::task(&self.store, workspace, task_id)?;
+                *slot = serde_json::to_value(current)
+                    .map_err(|_| errors::internal("Task dispatch result could not be encoded"))?;
+            }
+            Ok(Outcome::Reply(result))
+        });
+        if for_create {
+            super::api::settle_created_dispatch(self, workspace, task_id, step)
+        } else {
+            step
         }
-        Ok(Outcome::Reply(result))
     }
 
     pub(crate) fn task_next(&mut self, connection: &str, raw: &Value) -> Result<Value> {
@@ -191,6 +209,7 @@ impl Core {
         let harness = state.launch.id.clone();
         let model = selected_option(&state, "model").unwrap_or_default();
         let workspace = params.workspace_id.clone();
+        let workspace_path = model::workspace(&self.store, &workspace)?.path;
         let timestamp = self.timestamp();
         let loop_context = self.task_next_loop(&pane_id)?;
         let stopped_state = loop_context
@@ -211,7 +230,7 @@ impl Core {
             change.save_dispatch_checkpoint(
                 &workspace,
                 &task.task_id,
-                &reserved_checkpoint(&branch_pane, &task),
+                &worktree_step::initial_checkpoint(&branch_pane, &task, &workspace_path),
             )?;
             Ok((
                 json!({"task":task,"empty":false,"willRestartSession":true}),
@@ -247,14 +266,12 @@ impl Core {
         let timestamp = self.timestamp();
         let harness = required_harness(&preset)?.to_owned();
         let model = preset.model.clone().unwrap_or_default();
-        let repository = PathBuf::from(model::workspace(&self.store, &workspace)?.path);
+        let workspace_path = model::workspace(&self.store, &workspace)?.path;
         let prepared = pane::prepare(
             self,
             &current,
             &pane_id,
-            repository
-                .to_str()
-                .ok_or_else(|| errors::invalid("Workspace path must be UTF-8"))?,
+            &workspace_path,
             &preset,
             prepared,
             ceiling,
@@ -280,7 +297,7 @@ impl Core {
             change.save_dispatch_checkpoint(
                 &workspace,
                 &task_id,
-                &reserved_checkpoint(&reserved_pane, &task),
+                &worktree_step::initial_checkpoint(&reserved_pane, &task, &workspace_path),
             )?;
             Ok((
                 json!({"task":task,"paneId":reserved_pane,"attempt":task.current_attempt,"resumed":false}),
@@ -427,20 +444,6 @@ fn claimed_move(actor: String, from: TaskState, at: &str) -> TaskMove {
         to: TaskState::InProgress,
         reason: "Task claimed".into(),
         at: at.into(),
-    }
-}
-
-fn reserved_checkpoint(pane: &str, task: &Task) -> DispatchCheckpoint {
-    let branch = task
-        .worktree
-        .as_ref()
-        .map(|worktree| worktree.branch.clone())
-        .unwrap_or_else(|| worktree::task_branch(&task.workspace_id, &task.task_id));
-    DispatchCheckpoint {
-        stage: "reserved".into(),
-        worktree_path: None,
-        branch: Some(branch),
-        pane_id: Some(pane.into()),
     }
 }
 
@@ -714,7 +717,7 @@ impl Core {
         let mut updated = current.clone();
         updated.version = next_version(&updated)?;
         updated.executor = Some(request.preset);
-        if updated.worktree.is_none() {
+        if updated.worktree.is_none() && updated.in_workspace != Some(true) {
             updated.worktree = Some(TaskWorktree {
                 path: checkpoint
                     .worktree_path
@@ -781,5 +784,7 @@ mod worktree_step;
 pub(crate) use retry::DispatchRetries;
 pub(super) use unowned::release_pane_of_taken_back;
 
+#[cfg(test)]
+use worktree_step::reserved_checkpoint;
 #[cfg(test)]
 mod tests;

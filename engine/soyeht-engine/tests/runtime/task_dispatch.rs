@@ -76,8 +76,20 @@ fn create_and_dispatch_resumes_after_an_effect_failure_without_duplicates() {
         "executor":{"workspaceDefault":false,"harness":"test-agent","permission":"ask"},
         "createWorktree":true,"dispatch":true,"idempotencyKey":"create-dispatch-once"
     });
-    let failed = client.request("task.create", params.clone());
-    assert!(failed["error"].is_object(), "{failed}");
+    let created = client.call("task.create", params.clone());
+    assert_eq!(created["task"]["taskId"], "WS-1");
+    assert!(created["paneId"].is_string(), "{created}");
+    assert_eq!(created["paneId"], created["task"]["ownerPaneId"]);
+    let comments = client.call(
+        "task.comments",
+        json!({"workspaceId":workspace,"taskId":"WS-1","limit":10}),
+    );
+    assert!(
+        comments["items"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("worktree")),
+        "{comments}"
+    );
 
     restore_link(&worktrunk, &healthy_worktrunk);
     let resumed = client.call("task.create", params.clone());

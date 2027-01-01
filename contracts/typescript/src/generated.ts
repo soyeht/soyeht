@@ -2191,6 +2191,7 @@ export interface Task {
   "executor"?: TaskExecutor;
   "dependencies": Array<string>;
   "worktree"?: TaskWorktree;
+  "inWorkspace"?: boolean;
   "currentAttempt": number;
   "blocking"?: Blocking;
   "pr"?: TaskPullRequest;

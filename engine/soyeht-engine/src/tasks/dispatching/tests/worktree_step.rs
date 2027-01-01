@@ -16,6 +16,7 @@ use crate::{
     tasks::worktree::{CleanOutcome, PreparedWorktree, WorktreePort},
     test_panes::Gate,
 };
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const FIRST: &str = "The worktree of this task could not be made: no room";
@@ -109,7 +110,10 @@ fn a_worktree_that_is_made_at_the_second_try_dispatches_the_task_once() {
 /// The request that made the dispatch of `A-1`, repeated: it tries at once and is told the failure.
 fn assert_request_is_refused(core: &mut Core) {
     let made = json!({"paneId":"pane-1"});
-    let Outcome::Offload(offload) = core.continue_dispatch(WORKSPACE, "A-1", made).unwrap() else {
+    let Outcome::Offload(offload) = core
+        .continue_dispatch(WORKSPACE, "A-1", made, false)
+        .unwrap()
+    else {
         panic!("the worktree is made off the lock")
     };
     let refused = offload.run_inline(core).map(drop).unwrap_err();
@@ -239,7 +243,7 @@ fn a_dispatch_request_and_the_tick_share_one_worktree_job_for_the_attempt() {
             core.advance_task_dispatches().unwrap();
             gate.wait_for_arrivals(1);
             let Outcome::Offload(offload) = core
-                .continue_dispatch(WORKSPACE, "A-1", made.clone())
+                .continue_dispatch(WORKSPACE, "A-1", made.clone(), false)
                 .unwrap()
             else {
                 panic!("the request waits for the running job")
@@ -247,7 +251,7 @@ fn a_dispatch_request_and_the_tick_share_one_worktree_job_for_the_attempt() {
             offload
         } else {
             let Outcome::Offload(offload) = core
-                .continue_dispatch(WORKSPACE, "A-1", made.clone())
+                .continue_dispatch(WORKSPACE, "A-1", made.clone(), false)
                 .unwrap()
             else {
                 panic!("the worktree is made off the lock")
@@ -466,7 +470,9 @@ fn continue_dispatch_replies_with_current_task_after_worktree_or_take_back() {
         assert_eq!(stale.worktree, None);
         let made = json!({"task": stale, "paneId": "pane-1", "attempt": 1, "resumed": false});
 
-        let Outcome::Offload(offload) = core.continue_dispatch(WORKSPACE, "A-1", made).unwrap()
+        let Outcome::Offload(offload) = core
+            .continue_dispatch(WORKSPACE, "A-1", made, false)
+            .unwrap()
         else {
             panic!("the worktree is made off the lock")
         };
@@ -528,4 +534,193 @@ fn transient_worktree_failure_still_notifies_clients_of_the_reserved_in_progress
     assert!(names.contains(&event::TASK_UPDATED), "{names:?}");
     assert!(names.contains(&event::TASK_PHRASE_CHANGED), "{names:?}");
     crate::test_paths::remove_after(core, directory);
+}
+
+fn run_create_outcome(core: &mut Core, outcome: Result<Outcome>) -> Result<Value> {
+    let mut current = outcome?;
+    while let Outcome::Offload(offload) = current {
+        current = offload.run_inline(core)?;
+    }
+    let Outcome::Reply(reply) = current else {
+        unreachable!()
+    };
+    Ok(reply)
+}
+
+#[test]
+fn create_and_dispatch_surfaces_post_commit_failure_as_comment_and_blocks_missing_harness() {
+    let (mut core, directory) = core_with_workspace(WORKSPACE);
+    core.worktrees = SharedPort::new(Box::new(Worktrees { failures: 1 }));
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let make = |key: &str| {
+        json!({
+            "workspaceId": WORKSPACE, "title": "Build", "mustNotChange": "Keep",
+            "executor": {"workspaceDefault": false, "harness": "test"},
+            "createWorktree": true, "dispatch": true, "idempotencyKey": key
+        })
+    };
+
+    // Harness preparation fails before the task is stored: error, no task left behind.
+    let missing = core.task_author(&person, method::TASK_CREATE, &make("k-miss"));
+    let err = run_create_outcome(&mut core, missing).unwrap_err();
+    assert_eq!(
+        errors::kind(&err),
+        soyeht_protocol::ErrorKind::HarnessUnavailable
+    );
+    assert!(
+        core.store
+            .list_tasks(WORKSPACE, None, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Once stored, a worktree failure replies with the pane of the dispatch and comments on the task.
+    super::retry::install_harness(&directory);
+    let created = core.task_author(&person, method::TASK_CREATE, &make("k-wt"));
+    let reply = run_create_outcome(&mut core, created).unwrap();
+    assert_eq!(reply["task"]["taskId"], "WS-1");
+    // The dispatch began, and goes on in the pane it has.
+    assert!(reply["paneId"].is_string(), "{reply}");
+    assert_eq!(reply["paneId"], reply["task"]["ownerPaneId"]);
+    let notes = core
+        .store
+        .task_comments(WORKSPACE, "WS-1", None, 10)
+        .unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].author, "system");
+    assert!(notes[0].text.starts_with(FIRST), "{notes:?}");
+    crate::test_paths::remove_after(core, directory);
+}
+
+fn create_direct(core: &mut Core, person: &str, key: &str, dispatch: bool) -> Value {
+    let req = json!({
+        "workspaceId": WORKSPACE, "title": format!("Direct {key}"),
+        "mustNotChange": "Keep", "createWorktree": false, "dispatch": dispatch,
+        "executor": {"workspaceDefault": false, "harness": "test"},
+        "idempotencyKey": key
+    });
+    let res = core.task_author(person, method::TASK_CREATE, &req);
+    run_create_outcome(core, res).unwrap()
+}
+
+fn dispatch_direct(core: &mut Core, person: &str, task_id: &str, key: &str) -> Value {
+    let req = json!({
+        "workspaceId": WORKSPACE, "taskId": task_id, "idempotencyKey": key,
+        "preset": {"workspaceDefault": false, "harness": "test"}
+    });
+    let dispatched = core.task_dispatch(person, &req);
+    run_create_outcome(core, dispatched).unwrap()
+}
+
+#[test]
+fn in_workspace_task_skips_worktree_for_create_dispatch_next_restart_and_clean() {
+    let (mut core, directory) = core_with_workspace(WORKSPACE);
+    super::retry::install_harness(&directory);
+    // Any worktree call would fail immediately.
+    core.worktrees = SharedPort::new(Box::new(Worktrees { failures: u32::MAX }));
+    let started = link_starting_supervisor(&mut core);
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let ws_path = directory.to_string_lossy().into_owned();
+
+    // 1. At creation.
+    let created = create_direct(&mut core, &person, "c1", true);
+    let t1 = created["task"]["taskId"].as_str().unwrap().to_owned();
+    let p1 = created["paneId"].as_str().unwrap().to_owned();
+    assert_eq!(created["task"]["inWorkspace"], true);
+    assert!(created["task"]["worktree"].is_null());
+    assert_eq!(core.panes[&p1].stored.pane.cwd, ws_path);
+
+    // 2. By the person.
+    let t2 = create_direct(&mut core, &person, "c2", false)["task"]["taskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let d2 = dispatch_direct(&mut core, &person, &t2, "d2");
+    assert!(d2["task"]["worktree"].is_null());
+    assert_eq!(
+        core.panes[d2["paneId"].as_str().unwrap()].stored.pane.cwd,
+        ws_path
+    );
+
+    // 3. By task_next.
+    let t3 = create_direct(&mut core, &person, "c3", false)["task"]["taskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    insert_agent_pane(&mut core, &directory, "worker-1", WORKSPACE);
+    {
+        let st = &mut core.agents.get_mut("worker-1").unwrap().state;
+        st.session_id = Some("s1".into());
+        st.active = Some(soyeht_protocol::PromptItem {
+            prompt_id: "turn".into(),
+            text: "next".into(),
+            origin: PromptOrigin::Automatic,
+            status: soyeht_protocol::PromptStatus::Active,
+            queued_at: "now".into(),
+            generation: Some(1),
+            attachments: None,
+            agent_message: None,
+        });
+    }
+    let agent = connect_as(&mut core, Role::Agent, Some("worker-1"));
+    let bound = core.clients.get_mut(&agent).unwrap().actor.as_mut();
+    bound.unwrap().pane_id = Some("worker-1".into());
+    let next_req = json!({
+        "workspaceId": WORKSPACE, "paneId": "worker-1",
+        "sessionGeneration": core.panes["worker-1"].stored.pane.generation,
+        "idempotencyKey": "n3"
+    });
+    assert_eq!(
+        core.task_next(&agent, &next_req).unwrap()["task"]["taskId"],
+        t3
+    );
+    assert_eq!(stage(&core, &t3), "worktree_created");
+    core.agents.get_mut("worker-1").unwrap().state.active = None;
+    core.panes.get_mut("worker-1").unwrap().stored.pane.state = PaneState::Idle;
+    core.agents.get_mut("worker-1").unwrap().state.phase = crate::agents::state::Phase::Ready;
+    advance_twice(&mut core);
+    assert_eq!(stage(&core, &t3), "prompt_accepted");
+    assert_eq!(
+        core.store.task(WORKSPACE, &t3).unwrap().unwrap().worktree,
+        None
+    );
+    assert_eq!(core.panes["worker-1"].stored.pane.cwd, ws_path);
+
+    // 4. After a restart (fresh Core on the same store).
+    let t4 = create_direct(&mut core, &person, "c4", false)["task"]["taskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(*started.lock().unwrap(), vec![ws_path.clone(); 3]);
+    drop(core);
+    let mut restarted = Core::open(&directory).unwrap();
+    restarted.background = crate::offload::Background::inline();
+    restarted.worktrees = SharedPort::new(Box::new(Worktrees { failures: u32::MAX }));
+    let started2 = link_starting_supervisor(&mut restarted);
+    let person2 = connect_as(&mut restarted, Role::HumanLocal, None);
+    let d4 = dispatch_direct(&mut restarted, &person2, &t4, "d4");
+    assert!(d4["task"]["worktree"].is_null());
+    assert_eq!(*started2.lock().unwrap(), vec![ws_path]);
+
+    // Cleanup never touches the workspace folder because task.worktree stayed empty.
+    let cancel = json!({
+        "workspaceId": WORKSPACE, "taskId": t1, "state": "cancelled",
+        "reason": "done", "idempotencyKey": "cancel-1"
+    });
+    restarted
+        .task_author(&person2, method::TASK_MOVE, &cancel)
+        .unwrap();
+    let close = json!({"paneId": p1, "idempotencyKey": "close-1"});
+    restarted
+        .pane_edit(&person2, method::PANE_CLOSE, &close)
+        .unwrap();
+    let clean_req = json!({"workspaceId": WORKSPACE, "taskId": t1, "idempotencyKey": "clean-1"});
+    let Outcome::Reply(cleaned) = restarted.task_worktree_clean(&person2, &clean_req).unwrap()
+    else {
+        panic!("expected synchronous refusal for task with no worktree")
+    };
+    assert_eq!(cleaned["cleaned"], false);
+    assert_eq!(cleaned["reason"], "Task has no worktree");
+    assert!(directory.exists());
+    crate::test_paths::remove_after(restarted, directory);
 }

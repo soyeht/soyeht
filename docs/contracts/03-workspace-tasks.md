@@ -106,6 +106,14 @@ or the task is moved), the dispatch ends there: the task is not claimed again, t
 prompt, and a pane that the dispatch made for the task and that did nothing closes then. One that a
 person wrote in starts as an ordinary pane.
 
+A task created with `createWorktree: false` works in the folder of the workspace: the dispatch makes
+no worktree, the task carries `inWorkspace: true` and its `worktree` stays empty, so there is nothing
+of it to clean. A call to `task.create` with `dispatch` that has made the task
+succeeds: a dispatch that began is answered with its pane, also when a step of it failed and is tried
+again; one that could not begin has no `paneId`, and a comment on the task says why.
+What can be refused before the task is made (the harness is not there, a mode above the caller's)
+refuses the call, and no task is made.
+
 **A task moved off its pane.** When a person moves a task to `todo`, `completed` or `cancelled` while
 prompts of the engine for that task still wait in the queue of its pane, those prompts leave the queue:
 the first prompt of the dispatch and the CI and review feedback of the task. None is sent to the agent.

@@ -503,6 +503,7 @@ fn task_record(workspace_id: &str, id: &str) -> soyeht_protocol::Task {
         executor: None,
         dependencies: vec![],
         worktree: None,
+        in_workspace: None,
         current_attempt: 1,
         blocking: Some(soyeht_protocol::Blocking {
             kind: soyeht_protocol::BlockingKind::ExternalError,
