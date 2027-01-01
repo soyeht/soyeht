@@ -151,6 +151,7 @@ private final class GatedTransport: SpeechHTTPTransport, @unchecked Sendable {
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
     lock.withLock { seen += 1 }
     await gate.wait()
+    try Task.checkCancellation()
     let url = request.url!
     let body =
       url.path.hasSuffix("/speech")
@@ -193,6 +194,16 @@ private final class GatedTransport: SpeechHTTPTransport, @unchecked Sendable {
   while transport.count < 1 { await Task.yield() }
   store.remove(id)
   #expect(store.checks[id] == nil)
+  await gate.open()
+  await checking.value
+  #expect(store.checks[id] == nil)
+}
+
+@MainActor @Test func cancellingACheckClearsStateInsteadOfRecordingAFailure() async throws {
+  let (store, id, gate, transport) = try gatedStore("cancel-mid-check")
+  let checking = Task { await store.check(id) }
+  while transport.count < 1 { await Task.yield() }
+  checking.cancel()
   await gate.open()
   await checking.value
   #expect(store.checks[id] == nil)
