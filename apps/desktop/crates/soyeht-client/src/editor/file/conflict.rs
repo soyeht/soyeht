@@ -348,6 +348,14 @@ impl EditorFile {
     /// the file is read then too, for the disk version may have been taken.
     pub(crate) fn choice_failed(&mut self, stale: bool) -> Vec<Effect> {
         let reads = stale || !self.doc.conflicted;
+        let given_up = self.choice.holds && reads && self.has_unsent();
+        if given_up {
+            // The person gave these edits up, and the text they were typed into may be gone: kept,
+            // they would hide the text there is now, or be written into it.
+            self.queue.discard();
+            self.deferred.retain(|step| *step != Deferred::Reload);
+            self.page_behind = true;
+        }
         self.choice = Choice {
             refused: stale,
             sent_on: self.choice.sent_on.take().filter(|_| reads),
@@ -360,7 +368,16 @@ impl EditorFile {
         }
         // What was typed meanwhile waits for the text the engine has now: typed into the old
         // one, it would be refused.
-        if reads { self.reread() } else { self.release() }
+        if reads {
+            let mut effects = self.reread();
+            // What waited for the dropped edits goes on, unless keys still wait.
+            if given_up && self.held.is_empty() {
+                effects.extend(self.settled());
+            }
+            effects
+        } else {
+            self.release()
+        }
     }
 
     /// The choice is over and the draft stands: what waited for it goes on.

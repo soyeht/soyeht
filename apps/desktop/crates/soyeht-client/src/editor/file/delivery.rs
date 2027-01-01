@@ -262,6 +262,7 @@ impl EditorFile {
         self.replaying = false;
         self.abandon();
         self.abandon_choice();
+        self.drop_left_over_page();
         let gave_up = self.give_up_commands();
         self.abandoned = false;
         self.discard_not_loaded();

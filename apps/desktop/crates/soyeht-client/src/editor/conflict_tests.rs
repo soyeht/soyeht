@@ -85,7 +85,7 @@ fn written_on(revision: u64, conflicted: bool) -> Event {
 }
 
 /// A read that the engine did not answer, of the page that starts at `from_line`.
-fn read_refused(from_line: u32) -> Event {
+pub(super) fn read_refused(from_line: u32) -> Event {
     Event::Editor(EditorEvent::Failed(Failure::Read {
         file_id: "main".into(),
         from_line,
