@@ -278,6 +278,7 @@ impl AgentView {
             .messages
             .iter()
             .rev()
+            .take_while(|message| message.kind != TranscriptKind::Handover)
             .find_map(|message| message.usage.as_ref())?;
         let (Ok(used), Ok(size)) = (
             usage.total_tokens.parse::<f64>(),
