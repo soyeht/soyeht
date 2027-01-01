@@ -181,6 +181,8 @@ class CollectTests(FlowCase):
         with self.assertRaises(release_flow.Refused) as caught:
             self.quiet(self.collect, environment={})
         self.assertIn(release_manifest.KEY_ENVIRONMENT, str(caught.exception))
+        self.quiet(self.collect)
+        self.assertTrue((self.dist / "update-manifest.json").exists())
         self.quiet(self.collect, "--allow-unsigned", environment={}, tool=ad_hoc_tool)
         self.assertFalse((self.dist / "update-manifest.json").exists())
         self.assertTrue((self.dist / release_checks.CHECKSUMS).is_file())
@@ -594,6 +596,19 @@ class BuildTests(FlowCase):
         self.assertEqual([c[-2].split(":")[0] for c in recorder.commands if c[0] == "git"], ["ci-host", "arm-box"])
         with self.assertRaises(release_flow.Refused):
             self.build("--linux", "--linux-aarch64-host=-oProxyCommand=x", environment=HOSTS)
+
+    def test_the_first_linux_build_has_a_folder_to_copy_into(self):
+        self.dist.rmdir()
+        recorder = Recorder()
+        copied_into = []
+        keep = recorder.must
+        recorder.must = lambda command, **options: (
+            copied_into.append(self.dist.is_dir()) if command[0] == "scp" else None, keep(command, **options))
+        arguments = (probe_for(), {**ENVIRONMENT, **HOSTS})
+        self.quiet(release_flow.build, self.options("build", "--linux", "--dry-run"), recorder, *arguments)
+        self.assertFalse(self.dist.exists())
+        self.quiet(release_flow.build, self.options("build", "--linux"), recorder, *arguments)
+        self.assertEqual(copied_into, [False, False, True, True])
 
     def test_one_architecture_can_be_built_alone(self):
         _, recorder, _ = self.build("--linux", "--linux-arch", "aarch64", environment={AARCH64_HOST_VARIABLE: "ci-arm"})
