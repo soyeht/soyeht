@@ -4163,6 +4163,8 @@ pub struct Task {
     pub dependencies: Vec<String>,
     #[serde(rename = "worktree", skip_serializing_if = "Option::is_none")]
     pub worktree: Option<TaskWorktree>,
+    #[serde(rename = "inWorkspace", skip_serializing_if = "Option::is_none")]
+    pub in_workspace: Option<bool>,
     #[serde(rename = "currentAttempt")]
     pub current_attempt: u32,
     #[serde(rename = "blocking", skip_serializing_if = "Option::is_none")]

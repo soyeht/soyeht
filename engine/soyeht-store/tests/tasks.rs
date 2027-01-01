@@ -57,6 +57,7 @@ fn task(id: &str, priority: TaskPriority) -> Task {
         executor: None,
         dependencies: vec![],
         worktree: None,
+        in_workspace: None,
         current_attempt: 0,
         blocking: None,
         pr: None,
@@ -132,12 +133,9 @@ fn insert_review_task(store: &mut Store, id: &str, pane_id: &str) {
         result: None,
         summary: None,
     };
-    store
-        .mutate("test", &format!("attempt-{id}"), id, |change| {
-            change.insert_attempt("workspace-1", id, &attempt)?;
-            Ok((json!({}), vec![]))
-        })
-        .unwrap();
+    commit(store, &format!("attempt-{id}"), |change| {
+        change.insert_attempt("workspace-1", id, &attempt)
+    });
 }
 
 fn prepare_review(store: &mut Store, task_id: &str, reviewer: &str) {

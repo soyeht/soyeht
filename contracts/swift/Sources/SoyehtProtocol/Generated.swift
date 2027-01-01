@@ -5233,6 +5233,7 @@ public struct TaskRecord: Codable, Sendable {
     public var `executor`: TaskExecutor?
     public var `dependencies`: [String]
     public var `worktree`: TaskWorktree?
+    public var `inWorkspace`: Bool?
     public var `currentAttempt`: UInt32
     public var `blocking`: Blocking?
     public var `pr`: TaskPullRequest?
@@ -5246,7 +5247,7 @@ public struct TaskRecord: Codable, Sendable {
     public var `summary`: String?
     public var `contractChanges`: [ContractChange]?
     public var `outOfScopeEdits`: [OutOfScopeEdit]?
-    public init(`workspaceId`: Id, `taskId`: Id, `title`: String, `description`: String, `howToVerify`: String? = nil, `mustNotChange`: String, `state`: TaskState, `priority`: TaskPriority, `plannedOwner`: Id? = nil, `ownerPaneId`: Id? = nil, `executor`: TaskExecutor? = nil, `dependencies`: [String], `worktree`: TaskWorktree? = nil, `currentAttempt`: UInt32, `blocking`: Blocking? = nil, `pr`: TaskPullRequest? = nil, `prContract`: Bool, `createdAt`: String, `createdBy`: String, `version`: UInt32, `phrase`: String, `raceId`: Id? = nil, `reviewBadge`: TaskReviewBadge? = nil, `summary`: String? = nil, `contractChanges`: [ContractChange]? = nil, `outOfScopeEdits`: [OutOfScopeEdit]? = nil) {
+    public init(`workspaceId`: Id, `taskId`: Id, `title`: String, `description`: String, `howToVerify`: String? = nil, `mustNotChange`: String, `state`: TaskState, `priority`: TaskPriority, `plannedOwner`: Id? = nil, `ownerPaneId`: Id? = nil, `executor`: TaskExecutor? = nil, `dependencies`: [String], `worktree`: TaskWorktree? = nil, `inWorkspace`: Bool? = nil, `currentAttempt`: UInt32, `blocking`: Blocking? = nil, `pr`: TaskPullRequest? = nil, `prContract`: Bool, `createdAt`: String, `createdBy`: String, `version`: UInt32, `phrase`: String, `raceId`: Id? = nil, `reviewBadge`: TaskReviewBadge? = nil, `summary`: String? = nil, `contractChanges`: [ContractChange]? = nil, `outOfScopeEdits`: [OutOfScopeEdit]? = nil) {
         self.`workspaceId` = `workspaceId`
         self.`taskId` = `taskId`
         self.`title` = `title`
@@ -5260,6 +5261,7 @@ public struct TaskRecord: Codable, Sendable {
         self.`executor` = `executor`
         self.`dependencies` = `dependencies`
         self.`worktree` = `worktree`
+        self.`inWorkspace` = `inWorkspace`
         self.`currentAttempt` = `currentAttempt`
         self.`blocking` = `blocking`
         self.`pr` = `pr`

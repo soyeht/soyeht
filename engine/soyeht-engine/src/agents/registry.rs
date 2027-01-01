@@ -545,8 +545,14 @@ impl PreparedHarness {
     /// The launch and the digest of the harness `id`. One prepared for another harness, because what
     /// the request names changed meanwhile, starts nothing.
     pub(crate) fn of(self, id: &str) -> Result<(HarnessLaunch, String)> {
+        self.launch(id)?;
+        Ok(self.into_parts())
+    }
+
+    /// What [`Self::of`] gives, only looked at.
+    pub(crate) fn launch(&self, id: &str) -> Result<&HarnessLaunch> {
         if self.launch.id == id {
-            Ok(self.into_parts())
+            Ok(&self.launch)
         } else {
             Err(errors::harness_unavailable(
                 "Harness changed while it was being started",

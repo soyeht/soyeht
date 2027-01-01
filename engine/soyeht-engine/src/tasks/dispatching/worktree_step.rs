@@ -190,6 +190,38 @@ fn finish(
     }
 }
 
+/// The checkpoint a reservation starts with: in the workspace folder directly when the task
+/// asks for no worktree, otherwise waiting for `wt` to create one.
+pub(super) fn initial_checkpoint(
+    pane: &str,
+    task: &Task,
+    workspace_path: &str,
+) -> DispatchCheckpoint {
+    if task.in_workspace == Some(true) {
+        return DispatchCheckpoint {
+            stage: "worktree_created".into(),
+            worktree_path: Some(workspace_path.into()),
+            branch: None,
+            pane_id: Some(pane.into()),
+        };
+    }
+    reserved_checkpoint(pane, task)
+}
+
+pub(super) fn reserved_checkpoint(pane: &str, task: &Task) -> DispatchCheckpoint {
+    let branch = task
+        .worktree
+        .as_ref()
+        .map(|worktree| worktree.branch.clone())
+        .unwrap_or_else(|| worktree::task_branch(&task.workspace_id, &task.task_id));
+    DispatchCheckpoint {
+        stage: "reserved".into(),
+        worktree_path: None,
+        branch: Some(branch),
+        pane_id: Some(pane.into()),
+    }
+}
+
 /// The worktree a dispatch still waits for, if its checkpoint is reserved.
 pub(super) fn request(
     core: &Core,

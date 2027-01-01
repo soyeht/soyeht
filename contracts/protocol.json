@@ -7515,6 +7515,10 @@
         "worktree": {
           "$ref": "#/$defs/TaskWorktree"
         },
+        "inWorkspace": {
+          "type": "boolean",
+          "description": "True when the task works directly in the workspace folder without a git worktree."
+        },
         "currentAttempt": {
           "type": "integer",
           "minimum": 0,

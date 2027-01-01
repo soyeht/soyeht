@@ -135,7 +135,7 @@ fn the_worktree_tool_searches_no_folder_of_the_repository() {
     let mut client = rig.client();
     let workspace = create_workspace(&mut client, "Entries", &repository, "entries");
 
-    let refused = client.request(
+    let created = client.request(
         "task.create",
         json!({
             "workspaceId":workspace,"title":"In a worktree","mustNotChange":"Nothing",
@@ -144,6 +144,6 @@ fn the_worktree_tool_searches_no_folder_of_the_repository() {
         }),
     );
 
-    assert!(refused["error"].is_object(), "{refused}");
+    assert!(created["result"]["task"]["worktree"].is_null(), "{created}");
     assert_only_the_persons_ran(&rig, &["git-lfs"]);
 }
