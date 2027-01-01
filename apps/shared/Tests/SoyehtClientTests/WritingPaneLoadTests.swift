@@ -152,4 +152,55 @@
     #expect(state.entries(for: "wB", section: .texts).map(\.path) == ["texts/b1.md"])
     #expect(state.failure(for: "wB", section: .texts) == nil)
   }
+
+  @MainActor @Test func writingPageReadIgnoresClosedPaneAndNewerViewportTurn() async throws {
+    let text = try TextEngine(numberedLines(6_000), opened: 2_000)
+    let client = text.client
+    let file = try #require(text.view?.file)
+    let (fileId, paneId) = (file.fileId, file.paneId)
+    client.writingDocuments[fileId] = WritingDocumentView(
+      document: WritingDocument(
+        file: file, kind: .text, section: .texts, sidecarRevision: "1",
+        font: .reading_serif, focusMode: false, fullWidth: false))
+
+    // A scroll and pending reload overtake an in-flight readWritingPage.
+    let scrollGate = HeldGate()
+    var firstReadHeld = false
+    text.beforeRead = { _ in
+      guard !firstReadHeld else { return }
+      firstReadHeld = true
+      await scrollGate.wait()
+    }
+    let staleReload = Task { await client.loadShownWritingPane(paneId) }
+    try await waitUntil { firstReadHeld }
+
+    try await client.loadEditorViewport(fileId: fileId, fromLine: 4_500)
+    #expect(client.editorFiles[fileId]?.viewport?.fromLine == 4_500)
+    client.scheduleEditorReload(fileId)
+    let reloadGen = client.editorRefreshGeneration[fileId]
+
+    await scrollGate.open()
+    await staleReload.value
+    #expect(client.editorFiles[fileId]?.viewport?.fromLine == 4_500)
+    #expect(client.editorRefreshGeneration[fileId] == reloadGen)
+    client.invalidateEditorRefresh(fileId)
+
+    // Closing the pane while readWritingPage is in flight never resurrects editorFiles.
+    let closeGate = HeldGate()
+    var closeReadHeld = false
+    text.beforeRead = { _ in
+      closeReadHeld = true
+      await closeGate.wait()
+    }
+    let closingReload = Task { await client.loadShownWritingPane(paneId) }
+    try await waitUntil { closeReadHeld }
+
+    client.discardEditorPane(paneId)
+    client.discardWritingPane(paneId)
+    #expect(client.editorFiles[fileId] == nil)
+
+    await closeGate.open()
+    await closingReload.value
+    #expect(client.editorFiles[fileId] == nil)
+  }
 #endif
