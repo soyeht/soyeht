@@ -393,6 +393,19 @@ fn preferences_mode_menu_takes_tab_and_picking_does_not_reopen(cx: &mut TestAppC
     // A press outside Preferences closes both, and no control of Preferences takes the keyboard.
     person.activates("enter");
     person.sees(|this| this.prefs.mode_menu.is_some());
+    // However the list closes, the next one starts with no row chosen.
+    for by_key in [true, false] {
+        person.keys("down");
+        assert!(person.does(|_, _, cx| crate::views::menus::active_row(cx).is_some()));
+        if by_key {
+            person.escapes();
+        } else {
+            person.does(|this, _, cx| this.dismiss_menu(cx));
+        }
+        person.sees(|this| this.prefs.mode_menu.is_none() && this.prefs_open());
+        person.activates("enter");
+        assert!(person.does(|_, _, cx| crate::views::menus::active_row(cx).is_none()));
+    }
     person.does(|this, _, cx| {
         this.dismiss_menu(cx);
         this.dismiss_menu(cx);

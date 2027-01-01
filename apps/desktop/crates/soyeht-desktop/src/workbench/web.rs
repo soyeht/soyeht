@@ -121,7 +121,11 @@ impl Workbench {
                 self.with_web_surface(pane_id, cx, |_, cx| cx.notify());
             }
             Signal::State(pane_id) => self.web_state(pane_id, cx),
-            Signal::OptionMenu(pane_id) => self.web_option_menu_changed(pane_id, cx),
+            Signal::OptionMenu(pane_id) => {
+                if self.machines.in_view_is_local() {
+                    self.web_option_menu_changed(pane_id, cx);
+                }
+            }
             Signal::Person(pane_id) => {
                 if self.machines.in_view_is_local() {
                     self.focus_request = Some(pane_id.clone());
@@ -156,11 +160,13 @@ impl Workbench {
         self.with_web_surface(pane_id, cx, |surface, cx| {
             surface.sync_option_menu(next.clone(), cx);
         });
+        self.set_web_option_menu(pane_id, next.is_some(), cx);
+    }
+
+    fn set_web_option_menu(&mut self, pane_id: &str, open: bool, cx: &mut Context<Self>) {
         let key = crate::open_menu::Menu::WebOption(pane_id.to_owned());
-        if next.is_some() {
-            self.menus.open(key);
-            crate::views::menus::control_forgotten(cx);
-            cx.notify();
+        if open {
+            self.open_menu(key, cx);
         } else if self.menus.is_open(&key) {
             self.close_menu(cx);
         }
@@ -628,5 +634,26 @@ mod tests {
             false,
             Some("https://example.com/")
         ));
+    }
+
+    #[gpui::test]
+    fn option_menu_signal_ignores_remote_and_sets_up_menu_when_local(cx: &mut TestAppContext) {
+        use crate::{open_menu::Menu, web_page::Signal};
+
+        testing::window(cx, true).update(cx, |this, cx| {
+            this.menus.open(Menu::WebOption("t".into()));
+            this.web_signal(&Signal::OptionMenu("t".into()), cx);
+            assert!(this.menus.is_open(&Menu::WebOption("t".into())));
+        });
+
+        testing::agent_window(cx).update(cx, |this, cx| {
+            this.toggle_menu(Menu::Harness("t".into()), cx);
+            assert!(this.switch.is_some());
+            this.set_web_option_menu("t", true, cx);
+            assert!(this.menus.is_open(&Menu::WebOption("t".into())));
+            assert!(this.switch.is_none());
+            assert_eq!(this.field_request, Some(this.focus.clone()));
+            assert!(crate::views::menus::keyboard_active(cx));
+        });
     }
 }

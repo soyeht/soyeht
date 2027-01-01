@@ -10,28 +10,38 @@ impl Workbench {
     pub(crate) fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         let closed = self.menus.current().cloned();
         if self.menus.toggle(menu.clone(), Instant::now()) {
-            // The popup of another control is measured again.
-            crate::views::menus::control_forgotten(cx);
-            self.on_menu_changed(closed, true, cx);
-            if self.menus.is_open(&menu) {
-                self.cancel_rename(cx);
-                match &menu {
-                    Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
-                    Menu::Race(pane_id) => self.begin_race(pane_id, cx),
-                    Menu::Settings => self.begin_prefs(cx),
-                    Menu::Inbox => crate::inbox_flow::begin(self, cx),
-                    Menu::StartAgent if self.state.connection == Connection::Connected => {
-                        self.send(Command::LoadHarnesses { rescan: true });
-                    }
-                    _ => {}
-                }
-                if takes_window_focus(&menu) && !matches!(menu, Menu::Settings) {
-                    self.field_request = Some(self.focus.clone());
-                }
-                self.menu_focus = self.field_request.clone();
-            }
-            cx.notify();
+            self.finish_menu_change(closed, &menu, cx);
         }
+    }
+
+    pub(super) fn open_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        let closed = self.menus.current().cloned();
+        self.menus.open(menu.clone());
+        self.finish_menu_change(closed, &menu, cx);
+    }
+
+    fn finish_menu_change(&mut self, closed: Option<Menu>, menu: &Menu, cx: &mut Context<Self>) {
+        // The popup of another control is measured again.
+        crate::views::menus::control_forgotten(cx);
+        self.on_menu_changed(closed, true, cx);
+        if self.menus.is_open(menu) {
+            self.cancel_rename(cx);
+            match menu {
+                Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
+                Menu::Race(pane_id) => self.begin_race(pane_id, cx),
+                Menu::Settings => self.begin_prefs(cx),
+                Menu::Inbox => crate::inbox_flow::begin(self, cx),
+                Menu::StartAgent if self.state.connection == Connection::Connected => {
+                    self.send(Command::LoadHarnesses { rescan: true });
+                }
+                _ => {}
+            }
+            if takes_window_focus(menu) && !matches!(menu, Menu::Settings) {
+                self.field_request = Some(self.focus.clone());
+            }
+            self.menu_focus = self.field_request.clone();
+        }
+        cx.notify();
     }
 
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -274,5 +284,30 @@ mod tests {
         });
         draw(cx, &workbench);
         workbench.read_with(cx, |this, _| assert_eq!(rescans(this), 2, "a redraw"));
+    }
+
+    #[gpui::test]
+    fn switching_machines_cleans_the_outgoing_machines_menu(cx: &mut gpui::TestAppContext) {
+        let workbench = agent_window(cx);
+        workbench.update(cx, |this, cx| {
+            let pane = this.state.panes()[0].clone();
+            let goes_and_comes_back = |this: &mut Workbench, cx: &mut Context<Workbench>| {
+                let other = this.machines.rows(None)[1].id.clone();
+                super::super::machines::switch(this, &other, cx);
+                let local = soyeht_client::machines::MachineId::local();
+                super::super::machines::switch(this, &local, cx);
+            };
+
+            this.toggle_menu(Menu::Harness(pane.pane_id.clone()), cx);
+            assert!(this.switch.is_some() && this.web_covered());
+            goes_and_comes_back(this, cx);
+            assert!(!this.menus.any_open() && this.switch.is_none() && !this.web_covered());
+
+            this.toggle_menu(Menu::Loop(pane.pane_id.clone()), cx);
+            this.ensure_loop_form(&pane, cx);
+            assert!(this.loop_form(&pane.pane_id).is_some());
+            goes_and_comes_back(this, cx);
+            assert!(!this.menus.any_open() && this.loop_form(&pane.pane_id).is_none());
+        });
     }
 }
