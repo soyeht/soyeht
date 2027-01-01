@@ -94,3 +94,30 @@ private func task(_ entry: JsonValue) throws -> TaskRecord {
   #expect(kept.map(\.id) == ["a"])
   #expect(!HarnessRace.canStart(prompt: "Fix it", selected: kept.count))
 }
+
+private func harness(_ id: String, ready: Bool = true) -> HarnessInfo {
+  HarnessInfo(
+    id: id, name: id.uppercased(), available: ready, installed: true, capabilities: [],
+    options: [], authMethods: [],
+    setupState: HarnessSetupState(rawValue: ready ? "ready" : "sign_in"))
+}
+
+@Test func togglingPrunesUnreadyHarnessesSoReturningOneCannotExceedMax() {
+  let limit = ClientPolicy.raceMaxHarnesses
+  let ids = (0...limit).map { "h\($0)" }
+  let allReady = HarnessRace.candidates(ids.map { harness($0) })
+  let readyIds = allReady.map(\.id)
+  var chosen: Set<String> = []
+  for id in readyIds.prefix(limit) {
+    HarnessRaceSheet.toggle(id, in: &chosen, among: allReady)
+  }
+  #expect(chosen.count == limit)
+
+  let dropped = readyIds[1]
+  let withoutDropped = HarnessRace.candidates(ids.map { harness($0, ready: $0 != dropped) })
+  HarnessRaceSheet.toggle(readyIds[limit], in: &chosen, among: withoutDropped)
+
+  let selected = HarnessRace.selected(chosen, among: allReady)
+  #expect(selected.map(\.id) == readyIds.filter { $0 != dropped })
+  #expect(HarnessRace.canStart(prompt: "Fix it", selected: selected.count))
+}

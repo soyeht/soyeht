@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 
 /// How long a test waits, in one place. The whole suite runs at once, on hosts that also build:
@@ -76,4 +77,37 @@ actor HeldGate {
   #expect(TestDeadline.scaled(quiet, load: 8, cores: 8) == quiet)
   #expect(TestDeadline.scaled(quiet, load: 20, cores: 8) == .seconds(25))
   #expect(TestDeadline.scaled(quiet, load: 500, cores: 8) == .seconds(60))
+}
+
+private final class Once: @unchecked Sendable {
+  private let lock = NSLock()
+  private var used = false
+
+  func first() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    defer { used = true }
+    return !used
+  }
+}
+
+extension NWListener {
+  /// Starts listening and returns the port, when the system says it is ready: a busy host takes as
+  /// long as it takes. The state handler can run more than once; only the first state that settles
+  /// the question answers.
+  func startedPort(on queue: DispatchQueue) async throws -> UInt16 {
+    try await withCheckedThrowingContinuation { continuation in
+      let once = Once()
+      stateUpdateHandler = { [weak self] state in
+        switch state {
+        case .ready:
+          if once.first() { continuation.resume(returning: self?.port?.rawValue ?? 0) }
+        case .failed(let error):
+          if once.first() { continuation.resume(throwing: error) }
+        default: break
+        }
+      }
+      start(queue: queue)
+    }
+  }
 }

@@ -30,7 +30,9 @@ private func tool(_ id: String, _ title: String, _ status: ToolStatus) -> Transc
     }
     let snapshot = AgentACPTickerSource().snapshot(
       for: AgentTickerContext(
-        pane: pane(state: .idle, title: item["title"].string, activePromptId: nil), view: view,
+        pane: pane(
+          state: item["running"].bool == false ? .idle : .working, title: item["title"].string,
+          activePromptId: nil), view: view,
         turnStartedAt: nil, now: start, root: item["root"].string))
     #expect(
       snapshot.items.map(\.text) == (item["items"].array ?? []).compactMap(\.string),
@@ -98,4 +100,11 @@ private struct RecapSource: AgentTickerSource {
   #expect(AgentHeaderStatus.needsYou(state: .waiting_for_you, asking: false))
   #expect(AgentHeaderStatus.needsYou(state: .working, asking: true))
   #expect(!AgentHeaderStatus.needsYou(state: .working, asking: false))
+}
+
+@Test func aHeldLineGoesOnFromWhereItStood() {
+  let held = AgentTickerMetrics.travelled(from: 0, seconds: 2, cycle: 200)
+  #expect(held == 48)
+  #expect(AgentTickerMetrics.travelled(from: held, seconds: 7, cycle: 200) == 16)
+  #expect(AgentTickerMetrics.travelled(from: 0, seconds: 1, cycle: 0) == 0)
 }

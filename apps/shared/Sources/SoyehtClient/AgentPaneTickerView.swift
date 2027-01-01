@@ -17,6 +17,12 @@ public enum AgentTickerMetrics {
   static let speed: CGFloat = 24
   /// Seconds each entry stays when Reduce Motion replaces rolling with rotating.
   static let rotation: TimeInterval = 6
+
+  /// How far into its cycle a line is that rolled for `seconds` after standing at `start`.
+  static func travelled(from start: CGFloat, seconds: TimeInterval, cycle: CGFloat) -> CGFloat {
+    guard cycle > 0 else { return 0 }
+    return (start + CGFloat(max(0, seconds)) * speed).truncatingRemainder(dividingBy: cycle)
+  }
 }
 
 /// The agent pane header's "what is happening" line, fed by `agentTickerSource`. It rolls
@@ -76,7 +82,8 @@ struct AgentTickerLine: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var cycleWidth: CGFloat = 0
   @State private var paused = false
-  @State private var offset: CGFloat = 0
+  @State private var rollingSince: Date?
+  @State private var stop: RollStop?
 
   private var key: String { items.map { "\($0.time ?? "")\($0.text)" }.joined(separator: "\n") }
 
@@ -96,27 +103,47 @@ struct AgentTickerLine: View {
     .frame(maxWidth: .infinity)
     .contentShape(Rectangle())
     #if os(macOS)
-      .onHover { paused = $0 }
+      .onHover { hold($0) }
     #else
-      .onLongPressGesture(minimumDuration: 0.2, pressing: { paused = $0 }, perform: {})
+      .onLongPressGesture(minimumDuration: 0.2, pressing: { hold($0) }, perform: {})
     #endif
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(items.map(\.text).joined(separator: ". "))
   }
 
+  /// Where the line that is shown stands or starts: where it was held, until its text changes.
+  private var travelled: CGFloat {
+    guard let stop, stop.key == key, stop.cycle == cycleWidth else { return 0 }
+    return stop.travelled
+  }
+
+  /// Holds the line where it is, to be read, and lets it go on from there.
+  private func hold(_ held: Bool) {
+    guard held != paused else { return }
+    if held, let rollingSince {
+      let seconds = Date.now.timeIntervalSince(rollingSince)
+      stop = RollStop(
+        key: key, cycle: cycleWidth,
+        travelled: AgentTickerMetrics.travelled(
+          from: travelled, seconds: seconds, cycle: cycleWidth))
+    }
+    paused = held
+  }
+
   /// Rolls when one cycle (the entries and the separator before the repeat) is wider than
   /// the line; a line that fits stands still without the separator.
   private func rolling(width: CGFloat) -> some View {
-    let rolls = cycleWidth > width && !paused
-    return HStack(spacing: 0) {
-      if rolls {
-        cycle
-        cycle
+    Group {
+      if cycleWidth > width {
+        // A new identity for each start, so no earlier animation goes on under it.
+        RollingCycles(cycle: cycle, width: cycleWidth, start: travelled, moves: !paused) {
+          rollingSince = .now
+        }
+        .id(RollKey(text: key, width: cycleWidth, paused: paused))
       } else {
         text(separated: false)
       }
     }
-    .fixedSize()
     .background(alignment: .leading) {
       cycle.fixedSize().hidden()
         .background(
@@ -124,16 +151,6 @@ struct AgentTickerLine: View {
             Color.clear.onAppear { cycleWidth = text.size.width }
               .onChange(of: text.size.width) { _, value in cycleWidth = value }
           })
-    }
-    .offset(x: rolls ? offset : 0)
-    .task(id: RollKey(text: key, rolls: rolls, width: cycleWidth)) {
-      offset = 0
-      guard rolls else { return }
-      let distance = cycleWidth
-      withAnimation(
-        .linear(duration: Double(distance / AgentTickerMetrics.speed)).repeatForever(
-          autoreverses: false)
-      ) { offset = -distance }
     }
   }
 
@@ -174,8 +191,42 @@ struct AgentTickerLine: View {
   }
 }
 
-private struct RollKey: Equatable {
+private struct RollKey: Hashable {
   let text: String
-  let rolls: Bool
   let width: CGFloat
+  let paused: Bool
+}
+
+/// Where a held line stood, and the line it is about.
+private struct RollStop {
+  let key: String
+  let cycle: CGFloat
+  let travelled: CGFloat
+}
+
+/// One cycle after another, moved left by one of them for ever by the system's animation. There
+/// are three, so a line that starts anywhere in its cycle never shows its end.
+private struct RollingCycles<Cycle: View>: View {
+  let cycle: Cycle
+  let width: CGFloat
+  let start: CGFloat
+  let moves: Bool
+  let began: () -> Void
+  @State private var moved = false
+
+  var body: some View {
+    HStack(spacing: 0) {
+      cycle
+      cycle
+      cycle
+    }
+    .fixedSize()
+    .offset(x: -start - (moved ? width : 0))
+    .onAppear {
+      guard moves else { return }
+      began()
+      let seconds = Double(width / AgentTickerMetrics.speed)
+      withAnimation(.linear(duration: seconds).repeatForever(autoreverses: false)) { moved = true }
+    }
+  }
 }

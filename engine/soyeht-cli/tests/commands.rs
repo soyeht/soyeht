@@ -377,6 +377,37 @@ fn an_unknown_profile_is_refused_before_connecting() {
 }
 
 #[test]
+fn help_and_unknown_or_missing_commands_answer_with_usage_before_connecting() {
+    let missing = std::env::temp_dir().join(format!("soyeht-no-engine-{}", Uuid::new_v4()));
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_soyeht"))
+            .arg("--data-dir")
+            .arg(&missing)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [&["--help"][..], &["-h"], &["help"]] {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}");
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(body["usage"].as_str().is_some_and(|u| u.contains("soyeht")));
+        assert!(output.stderr.is_empty());
+    }
+    for args in [&[][..], &["bogus"], &["help", "extra"]] {
+        let output = run(args);
+        assert!(!output.status.success(), "{args:?}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains("soyeht [--profile"), "{args:?}: {err}");
+        assert!(
+            !err.contains("cannot connect to the engine"),
+            "{args:?}: {err}"
+        );
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
 fn diagnostics_reports_a_running_engine_and_its_readiness_with_no_path() {
     let rig = Rig::start();
     let output = rig.run(&["diagnostics", "--lines", "5"], None);
