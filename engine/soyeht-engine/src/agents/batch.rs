@@ -30,7 +30,7 @@ const WHOLE_STATE: [&str; 8] = [
 /// The messages of the records applied but not committed yet, by sequence, that the next record
 /// reads before the store.
 #[derive(Clone, Default)]
-pub struct Earlier(Arc<BTreeMap<u64, TranscriptMessage>>);
+pub struct Earlier(pub(super) Arc<BTreeMap<u64, TranscriptMessage>>);
 
 impl Earlier {
     pub fn get(&self, sequence: u64) -> Option<TranscriptMessage> {

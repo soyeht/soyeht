@@ -98,11 +98,30 @@ pub fn attach_to_replayed_user(
             false,
         )?,
     };
-    let attachments = item.attachments.get_or_insert_with(Vec::new);
-    if attachments.len() >= limits::PROMPT_ATTACHMENTS {
+    if item.attachments.as_ref().map_or(0, Vec::len) >= limits::PROMPT_ATTACHMENTS {
         return Ok(());
     }
-    attachments.push(attachment);
+    let before = item.clone();
+    item.attachments
+        .get_or_insert_with(Vec::new)
+        .push(attachment.clone());
+    if errors::json_bytes(&item)?.len() > limits::TRANSCRIPT_MESSAGE_BYTES {
+        // The text leaves no room in the row: the attachment goes into the next one.
+        let full = TranscriptMessage {
+            complete: true,
+            ..before
+        };
+        put(changes, pane, full, "agent_message_chunk")?;
+        item = new_message(
+            state,
+            generation,
+            TranscriptRole::User,
+            TranscriptKind::Message,
+            String::new(),
+            false,
+        )?;
+        item.attachments = Some(vec![attachment]);
+    }
     state.open_messages.insert(key, sequence(&item.seq)?);
     put(changes, pane, item, "agent_message_chunk")
 }
@@ -188,7 +207,8 @@ fn fit_attachments(message: &mut TranscriptMessage) -> Result<()> {
 }
 /// Keeps a tool row within its stored bound. A tool can return more than a row
 /// holds (a web read returns page images), so the raw output goes first, then
-/// the content; the title, status and input stay, and the call still completes.
+/// the content, and the input last (a whole file to write); the title and status stay, and the
+/// call still completes.
 pub fn fit_tool(message: &mut TranscriptMessage) -> Result<()> {
     let over = |message: &TranscriptMessage| -> Result<bool> {
         Ok(errors::json_bytes(message)?.len() > limits::TRANSCRIPT_MESSAGE_BYTES)
@@ -202,6 +222,11 @@ pub fn fit_tool(message: &mut TranscriptMessage) -> Result<()> {
         && let Some(tool) = message.tool.as_mut()
     {
         tool.content = None;
+    }
+    if over(message)?
+        && let Some(tool) = message.tool.as_mut()
+    {
+        tool.raw_input = None;
     }
     Ok(())
 }
@@ -462,6 +487,7 @@ fn complete_where(
                     if let Some(tool) = item.tool.as_mut() {
                         super::tool_outcome::close(state, &key, cancelled, tool);
                     }
+                    fit_tool(&mut item)?;
                     "tool_call_update"
                 }
                 _ => continue,
@@ -494,18 +520,29 @@ mod tests {
     use super::*;
     use soyeht_protocol::{SubagentRun, SubagentStatus};
 
-    #[test]
-    fn a_prompt_with_the_largest_attachments_keeps_its_first_part_within_bounds() {
-        let attachment = soyeht_protocol::PromptAttachment {
+    /// `row` as an earlier record of the batch left it, still open under `key`.
+    fn left_open(state: &mut State, key: String, row: TranscriptMessage) -> Earlier {
+        let seq = sequence(&row.seq).unwrap();
+        state.open_messages.insert(key, seq);
+        Earlier(std::sync::Arc::new([(seq, row)].into()))
+    }
+
+    fn image_attachment(path_len: usize, thumb_len: usize) -> PromptAttachment {
+        PromptAttachment {
             kind: soyeht_protocol::PromptAttachmentKind::Image,
             name: "shot.png".into(),
             mime_type: "image/png".into(),
             bytes: "1".into(),
             attachment_id: None,
             data: None,
-            path: Some(format!("/{}", "p".repeat(4000))),
-            thumbnail: Some("A".repeat(8192)),
-        };
+            path: Some(format!("/{}", "p".repeat(path_len))),
+            thumbnail: Some("A".repeat(thumb_len)),
+        }
+    }
+
+    #[test]
+    fn a_prompt_with_the_largest_attachments_keeps_its_first_part_within_bounds() {
+        let attachment = image_attachment(4000, 8192);
         let mut message = item(TranscriptKind::Message);
         message.text = "\u{1}".repeat(16 * 1024);
         message.attachments = Some(vec![attachment; limits::PROMPT_ATTACHMENTS]);
@@ -515,6 +552,84 @@ mod tests {
         assert_eq!(kept.len(), limits::PROMPT_ATTACHMENTS);
         assert!(kept[0].thumbnail.is_some() || kept.iter().all(|a| a.thumbnail.is_none()));
         assert!(kept.last().unwrap().thumbnail.is_none());
+    }
+
+    #[test]
+    fn an_attachment_read_again_after_a_text_that_fills_its_row_gets_the_next_row() {
+        let store = crate::ports::testing::MemoryStore::default();
+        let mut state = crate::test_panes::ready_agent_state();
+        let (role, kind) = (TranscriptRole::User, TranscriptKind::Message);
+        let mut full = new_message(&mut state, 1, role, kind, String::new(), false).unwrap();
+        let slack = limits::TRANSCRIPT_MESSAGE_BYTES - errors::json_bytes(&full).unwrap().len();
+        full.text = "x".repeat(slack);
+        let text = full.text.clone();
+        let mut changes = Changes::default();
+        let key = chunk_key("user", None, Some("m1"));
+        changes.earlier = left_open(&mut state, key.clone(), full);
+        let mut picture = image_attachment(16, 0);
+        picture.thumbnail = None;
+        attach_to_replayed_user(
+            &store,
+            "p",
+            &mut state,
+            1,
+            Some("m1"),
+            picture,
+            &mut changes,
+        )
+        .unwrap();
+
+        let [words, shown] = changes.messages.as_slice() else {
+            panic!("expected two messages");
+        };
+        assert!(words.complete && words.text == text && words.attachments.is_none());
+        assert_eq!(shown.attachments.as_ref().unwrap()[0].name, "shot.png");
+        assert_eq!(state.open_messages[&key], sequence(&shown.seq).unwrap());
+    }
+
+    #[test]
+    fn completing_a_full_tool_row_trims_output_before_saving() {
+        let store = crate::ports::testing::MemoryStore::default();
+        let mut state = crate::test_panes::ready_agent_state();
+        let mut row = new_message(
+            &mut state,
+            1,
+            TranscriptRole::Assistant,
+            TranscriptKind::Tool,
+            String::new(),
+            false,
+        )
+        .unwrap();
+        row.tool = Some(
+            serde_json::from_value(json!({
+                "toolCallId":"t","title":"run","status":"pending","locations":[],"rawOutput":""
+            }))
+            .unwrap(),
+        );
+        let slack = limits::TRANSCRIPT_MESSAGE_BYTES - errors::json_bytes(&row).unwrap().len();
+        row.tool.as_mut().unwrap().raw_output = Some(json!("x".repeat(slack)));
+        assert_eq!(
+            errors::json_bytes(&row).unwrap().len(),
+            limits::TRANSCRIPT_MESSAGE_BYTES
+        );
+        let mut changes = Changes::default();
+        let key = open_key("tool", None, Some("t"));
+        changes.earlier = left_open(&mut state, key, row);
+        complete_turn(&store, "p", &mut state, &mut changes, true).unwrap();
+        let [saved] = changes.messages.as_slice() else {
+            panic!("expected one completed tool message");
+        };
+        assert!(saved.complete);
+        let tool = saved.tool.as_ref().unwrap();
+        assert_eq!(tool.status, soyeht_protocol::ToolStatus::Cancelled);
+        assert!(tool.raw_output.is_none());
+        assert!(errors::json_bytes(saved).unwrap().len() <= limits::TRANSCRIPT_MESSAGE_BYTES);
+
+        let mut written = saved.clone();
+        written.tool.as_mut().unwrap().raw_input =
+            Some(json!("x".repeat(limits::TRANSCRIPT_MESSAGE_BYTES)));
+        fit_tool(&mut written).unwrap();
+        assert!(written.tool.unwrap().raw_input.is_none());
     }
 
     #[test]
