@@ -212,8 +212,9 @@ impl VoiceModels {
         });
         match result {
             Ok(()) => {
-                lock(&self.runtime_card.job).take();
                 self.look();
+                lock(&self.runtime_card.job).take();
+                (self.wake)();
             }
             Err(error) => {
                 soyeht_platform::log::failure("voice.runtime_install_failed", &error);
