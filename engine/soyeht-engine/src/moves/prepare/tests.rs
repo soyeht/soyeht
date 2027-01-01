@@ -295,3 +295,32 @@ fn a_sources_row_gives_no_worktree_and_no_folder_to_remove() {
     }
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn pack_removes_the_move_folder_when_packing_is_refused_or_fails() {
+    let directory = std::env::temp_dir().join(format!("sn-pack-clean-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let job = Job {
+        data: directory.clone(),
+        folder: directory.clone(),
+        move_id: "move-pack-clean".into(),
+        transcript: b"{}".to_vec(),
+        pane: MovePaneSpec {
+            name: "Agent".into(),
+            harness: "harness".into(),
+            model: None,
+            effort: None,
+            mode: None,
+        },
+        harness_version: "1".into(),
+        harness_fingerprint: "fp".into(),
+        native: None,
+        source_name: "Studio".into(),
+        at: "2026-01-01T00:00:00Z".into(),
+        delay: std::time::Duration::ZERO,
+    };
+    let packed = pack(job);
+    assert!(!matches!(packed, Ok(Packed::Ready(_))));
+    assert!(!artifacts::directory(&directory, "move-pack-clean").exists());
+    std::fs::remove_dir_all(&directory).unwrap();
+}

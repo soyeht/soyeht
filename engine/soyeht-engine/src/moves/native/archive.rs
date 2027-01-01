@@ -19,6 +19,8 @@ use std::{io, path::Path};
 const MAGIC: &str = "SOYEHT-NATIVE 1";
 /// The longest header line: a name, a size and a few separators for each of the files.
 const HEADER_BYTES: usize = 2048;
+/// Names the move that placed a session folder, so only that move may take it again on retry.
+const MARKER: &str = ".soyeht-move";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,21 +252,34 @@ pub(crate) fn place(
         return Err(Refused::NoFolder);
     }
     let target = layout.folder_of(&parsed.session);
-    if std::fs::symlink_metadata(&target).is_ok() {
-        return Err(Refused::Exists);
+    if let Ok(found) = std::fs::symlink_metadata(&target) {
+        return if found.is_dir() && placed_by(&target, move_id) {
+            Ok(parsed.session)
+        } else {
+            Err(Refused::Exists)
+        };
     }
     let staging = layout.staging_of(move_id);
     remove(&staging);
     create_private_dir(&staging).map_err(|_| Refused::Unwritable)?;
-    let written = write_files(layout, &parsed, &staging, cwd).and_then(|()| {
-        rename_no_replace(&staging, &target).map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                Refused::Exists
-            } else {
-                Refused::Unwritable
-            }
+    let written = write_files(layout, &parsed, &staging, cwd)
+        .and_then(|()| {
+            publish_new(
+                &staging.join(MARKER),
+                move_id.as_bytes(),
+                WriteMode::OwnerOnly,
+            )
+            .map_err(|_| Refused::Unwritable)
         })
-    });
+        .and_then(|()| {
+            rename_no_replace(&staging, &target).map_err(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    Refused::Exists
+                } else {
+                    Refused::Unwritable
+                }
+            })
+        });
     match written {
         Ok(()) => Ok(parsed.session),
         Err(refused) => {
@@ -272,6 +287,16 @@ pub(crate) fn place(
             Err(refused)
         }
     }
+}
+
+fn placed_by(folder: &Path, move_id: &str) -> bool {
+    let Ok((open, bytes)) =
+        read_regular_held_under(folder, Path::new(MARKER), move_id.len() as u64)
+    else {
+        // ignored: no valid marker means this move did not place the folder
+        return false;
+    };
+    has_other_links(&open).is_ok_and(|other| !other) && bytes == move_id.as_bytes()
 }
 
 fn write_files(

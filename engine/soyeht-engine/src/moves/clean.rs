@@ -14,7 +14,9 @@ use crate::{
     tasks::worktree::{CleanOutcome, WorktreePort, named},
 };
 use serde_json::Value;
-use soyeht_protocol::{MoveSide, MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
+use soyeht_protocol::{
+    MoveSide, MoveState, MoveWorktreeCleanParams, MoveWorktreeCleanResult, method,
+};
 use soyeht_store::moves::{self, MoveRow};
 use std::{path::PathBuf, time::Duration};
 
@@ -43,6 +45,14 @@ pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
     }
     // A clone that was not adopted names a folder of its own and no project: nothing of a worktree.
     row.workspace_id.as_ref()?;
+    // A branch of any other name may be checked out in a worktree of the person or of another
+    // move: with no worktree recorded, only the move's own branch says which one is its.
+    if row.worktree.is_none() {
+        let own = format!("/{}", row.move_id);
+        row.branch
+            .as_ref()
+            .filter(|branch| branch.starts_with("soyeht/move/") && branch.ends_with(&own))?;
+    }
     Some(Worktree {
         repository: PathBuf::from(row.repository.as_deref()?),
         root: row.worktree.as_deref().map(PathBuf::from),
@@ -125,6 +135,12 @@ pub(super) fn worktree_clean(core: &mut Core, connection: &str, params: &Value) 
         stage::Opened::Row(row) => row,
         stage::Opened::Repeated(result) => return Ok(Outcome::Reply(result)),
     };
+    if matches!(
+        row.state,
+        MoveState::Materializing | MoveState::Arrived | MoveState::Starting
+    ) {
+        return Err(errors::pane_busy("The move is still active"));
+    }
     let Some(worktree) = of(&row) else {
         return answer(
             core,
@@ -370,5 +386,47 @@ mod tests {
             assert!(calls.lock().unwrap().cleaned.is_empty());
         }
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_move_that_still_needs_its_worktree_keeps_it_and_another_branch_is_not_its_own() {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let (conn, _events) = crate::test_panes::handshaken_connection(&mut core);
+        let mut row = super::super::receive::test_row("move-clean-state");
+        row.workspace_id = Some("workspace".into());
+        row.repository = Some(directory.to_string_lossy().into_owned());
+        for persons in ["feature", "feature/move-clean-state"] {
+            row.branch = Some(persons.into());
+            assert!(of(&row).is_none(), "anyone may have checked it out");
+        }
+        row.branch = Some("soyeht/move/feature/move-clean-state".into());
+        assert!(
+            of(&row).is_some(),
+            "the engine stopped before it recorded it"
+        );
+
+        row.worktree = Some(directory.join("wt").to_string_lossy().into_owned());
+        assert!(of(&row).is_some());
+
+        for (index, state) in [MoveState::Materializing, MoveState::Arrived]
+            .into_iter()
+            .enumerate()
+        {
+            row.state = state.clone();
+            stage::save_engine_row(&mut core, &row, serde_json::json!({}), Vec::new()).unwrap();
+            let params = serde_json::json!({
+                "moveId": "move-clean-state",
+                "idempotencyKey": format!("clean-{index}"),
+            });
+            let error = worktree_clean(&mut core, &conn, &params)
+                .map(drop)
+                .unwrap_err();
+            assert_eq!(
+                errors::kind(&error),
+                soyeht_protocol::ErrorKind::PaneBusy,
+                "{state:?}"
+            );
+        }
+        crate::test_paths::remove_after(core, directory);
     }
 }

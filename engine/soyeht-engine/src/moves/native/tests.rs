@@ -276,6 +276,16 @@ fn a_session_the_target_has_is_not_replaced_and_a_target_with_no_folder_is_not_g
 }
 
 #[test]
+fn placing_a_session_again_reuses_only_a_folder_the_same_move_placed() {
+    let scratch = Scratch::new();
+    let (source, target) = pair(&scratch);
+    let whole = packed(&scratch, &source);
+    assert_eq!(place(&target, "m1", &whole, "/new").unwrap(), SESSION);
+    assert_eq!(place(&target, "m1", &whole, "/new").unwrap(), SESSION);
+    assert_eq!(place(&target, "m2", &whole, "/new"), Err(Refused::Exists));
+}
+
+#[test]
 fn an_adapter_that_cannot_fix_a_file_ends_the_placing_and_takes_its_folder_away() {
     fn fails(_: &str, _: &[u8], _: &str) -> Option<Vec<u8>> {
         None
