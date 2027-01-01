@@ -202,9 +202,8 @@ fn a_paused_writing_pane_keeps_its_text_through_every_key_that_would_edit(cx: &m
     let paused = (typed.0.clone(), Some(false));
     assert_eq!(held(window, &workbench), paused);
     assert!(window.debug_bounds("paused-line").is_some());
-    window.simulate_keystrokes("secondary-a");
+    format_all(window, &workbench, WritingFormatKind::Bold);
     workbench.update(window, |this, cx| {
-        this.format_selection("t", WritingFormatKind::Bold, cx);
         let field = this.writing_field(cx, "t");
         assert!(field.read(cx).draft().has_selection());
     });
@@ -472,13 +471,20 @@ fn writes_on(this: &Workbench, on: &str) -> bool {
     )
 }
 
+/// Selects the whole text of the page and formats it.
+fn format_all(
+    window: &mut VisualTestContext,
+    workbench: &Entity<Workbench>,
+    kind: WritingFormatKind,
+) {
+    window.simulate_keystrokes("secondary-a");
+    workbench.update(window, |this, cx| this.format_selection("t", kind, cx));
+}
+
 #[gpui::test]
 fn writing_format_holds_input_until_formatted_page_lands(cx: &mut TestAppContext) {
     let (workbench, window) = open_writing(cx, "text", &["hello world"], 1, false);
-    window.simulate_keystrokes("secondary-a");
-    workbench.update(window, |this, cx| {
-        this.format_selection("t", WritingFormatKind::Bold, cx)
-    });
+    format_all(window, &workbench, WritingFormatKind::Bold);
     window.simulate_input("!");
     // Held while writing.format is in flight: text stays unformatted and no write is sent.
     assert_eq!(held(window, &workbench).0, "hello world");
@@ -500,10 +506,7 @@ fn writing_format_holds_input_until_formatted_page_lands(cx: &mut TestAppContext
         ack_write(this, 3, 1, cx);
     });
     // A format that fails releases held keys too.
-    window.simulate_keystrokes("secondary-a");
-    workbench.update(window, |this, cx| {
-        this.format_selection("t", WritingFormatKind::Italic, cx);
-    });
+    format_all(window, &workbench, WritingFormatKind::Italic);
     window.simulate_input("?");
     assert!(!held(window, &workbench).0.contains('?'));
     tell(
