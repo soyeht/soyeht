@@ -132,8 +132,8 @@ fn a_question_the_harness_asks_is_shown_with_the_answers_of_its_dialog() {
     let hook = rig.pane_connection();
     let told = ask_about(&mut rig, &hook, "Bash");
     assert_eq!(told["shown"], true);
-    // The clients are told the view changed, at the question and at its answers.
-    assert_eq!(rig.changes().len(), 2);
+    // The clients are told the view changed: the harness started, the question, and its answers.
+    assert_eq!(rig.changes().len(), 3);
     let item = last_item(&mut rig);
     assert_eq!(item["kind"], "permission_request");
     assert_eq!(item["tool"]["status"], "pending");
