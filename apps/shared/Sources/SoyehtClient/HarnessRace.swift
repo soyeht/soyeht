@@ -24,9 +24,15 @@ public enum HarnessRace {
   }
 
   /// The harnesses a race can start: the installed ones that are ready, as the harness picker
-  /// lists them, in the picker's order.
+  /// lists them, in the picker's order. One whose package a person must accept first is not among
+  /// them: a race does not ask.
   public static func candidates(_ harnesses: [HarnessInfo]) -> [HarnessInfo] {
-    HarnessPickerModel.layout(harnesses).sections.first { $0.group == .ready }?.items ?? []
+    let ready =
+      HarnessPickerModel.layout(harnesses).sections.first { $0.group == .ready }?.items ?? []
+    return ready.filter { harness in
+      HarnessPickerModel.setupState(for: harness) == .ready
+        || harness.package == nil || harness.packageLocked == true
+    }
   }
 
   /// The chosen harnesses that are still ready, in the order of `candidates`.

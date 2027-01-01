@@ -121,3 +121,23 @@ private func harness(_ id: String, ready: Bool = true) -> HarnessInfo {
   #expect(selected.map(\.id) == readyIds.filter { $0 != dropped })
   #expect(HarnessRace.canStart(prompt: "Fix it", selected: selected.count))
 }
+
+@Test func aRaceLeavesOutAnAgentWhosePackageWasNotAccepted() {
+  func entry(
+    _ id: String, state: HarnessSetupState, package: String?, locked: Bool? = nil
+  ) -> HarnessInfo {
+    HarnessInfo(
+      id: id, name: id.uppercased(), available: true, installed: true, capabilities: [],
+      options: [], authMethods: [], source: .built_in, setupState: state,
+      package: package, packageLocked: locked)
+  }
+
+  let found = HarnessRace.candidates([
+    entry("unchecked-unstarted", state: .not_checked, package: "pkg@1.0.0", locked: false),
+    entry("unchecked-ready", state: .ready, package: "pkg@1.0.0", locked: false),
+    entry("locked-unstarted", state: .not_checked, package: "locked@1.0.0", locked: true),
+    entry("plain-unstarted", state: .not_checked, package: nil),
+  ])
+
+  #expect(found.map(\.id) == ["locked-unstarted", "plain-unstarted", "unchecked-ready"])
+}
