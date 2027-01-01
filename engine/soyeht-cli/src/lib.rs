@@ -42,6 +42,9 @@ const COMMAND: Patience = Patience {
     attempts: 4,
 };
 
+/// More than the engine gives the read of who asks (5 s) and that of the terminals (20 s).
+const MESSAGE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// A hook the harness waits for, before every tool call among others, says what it has to once
 /// and gives up: the next hook of a dialog or a turn tells the engine again.
 const SESSION_HOOK: Patience = Patience {
@@ -110,6 +113,15 @@ impl Client {
     fn read(&mut self) -> Result<Value> {
         read_json(&mut self.socket)?.ok_or(Error::UnexpectedFrame)
     }
+
+    fn reply_timeout(&self, method: &str) -> Duration {
+        if method == method::AGENT_MESSAGE {
+            MESSAGE_TIMEOUT
+        } else {
+            self.patience.io
+        }
+    }
+
     fn begin(&mut self, method: &str, params: Value) -> Result<u64> {
         soyeht_protocol::validate::parameters(method, &params)?;
         self.next = self.next.checked_add(1).ok_or(Error::RequestIdExhausted)?;
@@ -119,7 +131,12 @@ impl Client {
         )?;
         Ok(self.next)
     }
-    pub fn request<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
+
+    fn with_retry<T>(
+        &mut self,
+        may_ask_again: impl Fn(&Error) -> bool,
+        mut run: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         let mut reconnect = false;
         let attempts = self.patience.attempts;
         for attempt in 0..attempts {
@@ -133,16 +150,15 @@ impl Client {
                 );
                 match again {
                     Ok(client) => *self = client,
-                    Err(error) if attempt + 1 < attempts && retryable(&error) => continue,
+                    Err(error) if attempt + 1 < attempts && retryable(&error) => {
+                        continue;
+                    }
                     Err(error) => return Err(error),
                 }
             }
-            let result = self.request_once(method, params.clone());
-            match result {
-                Err(error)
-                    if method != method::HELLO && attempt + 1 < attempts && retryable(&error) =>
-                {
-                    reconnect = true
+            match run(self) {
+                Err(error) if attempt + 1 < attempts && may_ask_again(&error) => {
+                    reconnect = true;
                 }
                 result => return result,
             }
@@ -150,7 +166,16 @@ impl Client {
         Err(Error::AttemptsExhausted)
     }
 
+    pub fn request<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
+        self.with_retry(
+            |error| may_ask_again(method, error),
+            |client| client.request_once(method, params.clone()),
+        )
+    }
+
     fn request_once<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
+        self.socket
+            .set_read_timeout(Some(self.reply_timeout(method)))?;
         let id = self.begin(method, params)?;
         loop {
             let response = self.read()?;
@@ -159,7 +184,13 @@ impl Client {
             }
         }
     }
+
     pub fn snapshot(&mut self) -> Result<Snapshot> {
+        self.with_retry(retryable, Self::snapshot_once)
+    }
+
+    fn snapshot_once(&mut self) -> Result<Snapshot> {
+        self.socket.set_read_timeout(Some(self.patience.io))?;
         let id = self.begin(method::STATE_SNAPSHOT, json!({}))?;
         let mut assembler = SnapshotAssembler::default();
         loop {
@@ -176,21 +207,33 @@ impl Client {
     }
 }
 
-fn retryable(error: &Error) -> bool {
-    matches!(
+/// Whether `method` is sent again after `error`. A message that had no answer in `MESSAGE_TIMEOUT`
+/// is not: each new wait would be as long.
+fn may_ask_again(method: &str, error: &Error) -> bool {
+    let timed_out = matches!(
         error.io_kind(),
-        Some(
-            io::ErrorKind::UnexpectedEof
-                | io::ErrorKind::BrokenPipe
-                | io::ErrorKind::ConnectionAborted
-                | io::ErrorKind::ConnectionReset
-                | io::ErrorKind::ConnectionRefused
-                | io::ErrorKind::NotConnected
-                | io::ErrorKind::NotFound
-                | io::ErrorKind::TimedOut
-                | io::ErrorKind::WouldBlock
+        Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+    );
+    method != method::HELLO && !(method == method::AGENT_MESSAGE && timed_out) && retryable(error)
+}
+
+fn retryable(error: &Error) -> bool {
+    // `UnexpectedFrame` is also an engine that closed the connection between two frames.
+    matches!(error, Error::UnexpectedFrame)
+        || matches!(
+            error.io_kind(),
+            Some(
+                io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionAborted
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::ConnectionRefused
+                    | io::ErrorKind::NotConnected
+                    | io::ErrorKind::NotFound
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::WouldBlock
+            )
         )
-    )
 }
 
 fn result<T: DeserializeOwned>(response: Value) -> Result<T> {
@@ -203,4 +246,114 @@ fn result<T: DeserializeOwned>(response: Value) -> Result<T> {
             .ok_or(Error::ResponseMissingResult)?
             .clone(),
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_platform::{local::Listener, testing::scratch_dir};
+    use soyeht_protocol::{PaneCloseResult, limits::PROTOCOL_VERSION};
+    use std::thread;
+
+    fn accept(listener: &Listener) -> Stream {
+        let mut stream = listener.accept().unwrap();
+        write_json(
+            &mut stream,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "auth.challenge",
+                "params": {"nonce": "AAAA", "engineId": "engine"}
+            }),
+        )
+        .unwrap();
+        let hello: Value = read_json(&mut stream).unwrap().unwrap();
+        write_json(
+            &mut stream,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": hello["id"],
+                "result": {
+                    "engineVersion": "0",
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "connectionId": "c",
+                    "role": "human_local",
+                    "capabilities": [],
+                    "dbId": "d"
+                }
+            }),
+        )
+        .unwrap();
+        stream
+    }
+
+    #[test]
+    fn a_message_without_an_answer_in_its_time_is_not_sent_again() {
+        let slow = Error::Io(io::Error::from(io::ErrorKind::TimedOut));
+        assert!(!may_ask_again(method::AGENT_MESSAGE, &slow));
+        assert!(may_ask_again(method::PANE_CLOSE, &slow));
+        let closed = Error::UnexpectedFrame;
+        assert!(may_ask_again(method::AGENT_MESSAGE, &closed));
+        assert!(!may_ask_again(method::HELLO, &closed));
+    }
+
+    #[test]
+    fn an_engine_that_closes_the_connection_is_asked_again() {
+        let dir = scratch_dir("cli-eof");
+        let listener = Listener::bind(&dir.join(ENGINE_SOCKET)).unwrap();
+        let server = thread::spawn(move || {
+            let mut first = accept(&listener);
+            let close1: Value = read_json(&mut first).unwrap().unwrap();
+            assert_eq!(close1["method"], method::PANE_CLOSE);
+            drop(first);
+
+            let mut second = accept(&listener);
+            let close2: Value = read_json(&mut second).unwrap().unwrap();
+            assert_eq!(close2["params"], close1["params"]);
+            write_json(
+                &mut second,
+                &json!({"jsonrpc":"2.0","id":close2["id"],"result":{"paneId":"p1"}}),
+            )
+            .unwrap();
+            let snap1: Value = read_json(&mut second).unwrap().unwrap();
+            assert_eq!(snap1["method"], method::STATE_SNAPSHOT);
+            drop(second);
+
+            let mut third = accept(&listener);
+            let snap2: Value = read_json(&mut third).unwrap().unwrap();
+            assert_eq!(snap2["method"], method::STATE_SNAPSHOT);
+            write_json(
+                &mut third,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": snap2["id"],
+                    "error": {
+                        "code": -32000,
+                        "message": "after-eof",
+                        "data": {"kind": "internal_error"}
+                    }
+                }),
+            )
+            .unwrap();
+        });
+
+        let mut client = Client::connect(&dir).unwrap();
+        assert_eq!(client.reply_timeout(method::AGENT_MESSAGE), MESSAGE_TIMEOUT);
+        assert_eq!(client.reply_timeout(method::PANE_CLOSE), COMMAND.io);
+        let closed: PaneCloseResult = client
+            .request(
+                method::PANE_CLOSE,
+                json!({"paneId": "p1", "idempotencyKey": "k1"}),
+            )
+            .unwrap();
+        assert_eq!(closed.pane_id, "p1");
+
+        let snap = client.snapshot().unwrap_err();
+        assert!(
+            matches!(snap, Error::Remote(ref remote) if remote.message == "after-eof"),
+            "{snap:?}"
+        );
+
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
