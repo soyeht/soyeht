@@ -372,6 +372,7 @@ impl Service<Detached> {
         Self {
             engine: Detached(Role::Agent),
             scope: Scope::Outside,
+            next_task_key: new_key(),
         }
     }
 }
@@ -405,6 +406,13 @@ impl Scope {
 pub struct Service<P> {
     engine: P,
     scope: Scope,
+    /// The key of every `task_next` until the engine answers one: a call that had no answer may have
+    /// claimed a task, and only the same key tells which.
+    next_task_key: String,
+}
+
+fn new_key() -> String {
+    Uuid::new_v4().to_string()
 }
 
 impl<P: EnginePort> Service<P> {
@@ -412,6 +420,7 @@ impl<P: EnginePort> Service<P> {
         Self {
             engine,
             scope: Scope::Pane(context),
+            next_task_key: new_key(),
         }
     }
 
@@ -421,6 +430,7 @@ impl<P: EnginePort> Service<P> {
         Self {
             engine,
             scope: Scope::Terminal,
+            next_task_key: new_key(),
         }
     }
 
@@ -448,7 +458,11 @@ impl<P: EnginePort> Service<P> {
             return Err(Error::ToolForbidden(tool.name));
         }
         let params = self.parameters(tool, arguments)?;
-        let response = self.engine.request_with_attachment(tool.method, params)?;
+        let response = self.engine.request_with_attachment(tool.method, params);
+        if tool.method == method::TASK_NEXT && matches!(response, Ok(_) | Err(Error::Remote(_))) {
+            self.next_task_key = new_key();
+        }
+        let response = response?;
         self.sync_task_context(tool.method, &response.value);
         let text = serde_json::to_string(&response.value)?;
         let mut content = vec![json!({"type":"text","text":text})];
@@ -558,7 +572,11 @@ impl<P: EnginePort> Service<P> {
             );
         }
         if mutating(tool.method) {
-            params.insert("idempotencyKey".into(), json!(Uuid::new_v4().to_string()));
+            let key = match tool.method {
+                method::TASK_NEXT => self.next_task_key.clone(),
+                _ => new_key(),
+            };
+            params.insert("idempotencyKey".into(), json!(key));
         }
         if tool.name == "loop_set" || tool.name == "task_next" {
             params.insert("paneId".into(), json!(self.context(tool.name)?.pane_id));
