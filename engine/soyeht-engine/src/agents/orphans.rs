@@ -3,7 +3,11 @@
 //! removed, a retirement ledger lost with an old build) would live, with its
 //! adapter tree, until the supervisor restarts. Reconciliation closes them.
 
-use crate::{core::Core, errors::Result};
+use crate::{
+    core::Core,
+    errors::{self, Result},
+    ports::StorePort,
+};
 use soyeht_ptyd::wire::{Instance, ProcessKind};
 use std::collections::BTreeSet;
 
@@ -39,6 +43,26 @@ impl Core {
             // Best effort: one that stays open is closed again by the tick, or by the next link.
             self.close_process(&instance_id);
         }
+        for instance in instances.iter().filter(|instance| !instance.closed) {
+            if self.is_abandoned_terminal(&instance.spawn.instance_key)? {
+                self.close_process(&instance.instance_id);
+            }
+        }
         Ok(())
+    }
+
+    /// Whether `key` is of a command that an agent asked for and does not hold, or holds only a
+    /// place for: the request was cancelled while the answer of its start was lost.
+    fn is_abandoned_terminal(&self, key: &str) -> Result<bool> {
+        let Some(id) = key.strip_prefix(super::terminals::KEY_PREFIX) else {
+            return Ok(false);
+        };
+        let Some(request) = self.store.agent_request(id).map_err(errors::storage)? else {
+            return Ok(false);
+        };
+        Ok(self.agents.get(&request.pane_id).is_some_and(|agent| {
+            let held = agent.state.terminals.get(id);
+            held.is_none_or(|held| held.instance_id.is_none() && request.result.is_some())
+        }))
     }
 }
