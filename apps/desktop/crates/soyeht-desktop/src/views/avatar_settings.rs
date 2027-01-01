@@ -283,6 +283,10 @@ fn upload_tile(palette: &'static Palette, open: bool, cx: &mut Context<Workbench
             .state
             .avatar_settings()
             .is_some_and(|sheet| sheet.is_saving() || sheet.intake.working)
+            || this
+                .avatar_ui
+                .as_ref()
+                .is_some_and(AvatarSheetUi::reading_picture)
         {
             return;
         }
@@ -348,7 +352,8 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let intake = &sheet.intake;
     let blocker = sheet.intake_blocker(facts.avatars.len());
     let chosen = intake.picture.is_some();
-    let can_choose = !intake.working && !sheet.is_saving();
+    let busy = intake.working || ui.reading_picture() || sheet.is_saving();
+    let can_choose = !busy;
     let choose = action_button(
         palette,
         "avatar-upload-choose",
@@ -371,7 +376,7 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
             .rounded(px(pane_interior::CARD_RADIUS))
             .object_fit(ObjectFit::Cover)
     });
-    let can_add = blocker.is_none() && !intake.working && !sheet.is_saving();
+    let can_add = blocker.is_none() && !busy;
     let add = action_button(
         palette,
         "avatar-upload-add",

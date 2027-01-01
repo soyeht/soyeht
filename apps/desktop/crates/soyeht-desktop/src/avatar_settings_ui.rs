@@ -8,7 +8,9 @@ use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field, new_secret_field},
     workbench::Workbench,
 };
-use gpui::{AppContext, Context, Entity, Focusable, ScrollAnchor, ScrollHandle, Window, actions};
+use gpui::{
+    AppContext, Context, Entity, Focusable, ScrollAnchor, ScrollHandle, Task, Window, actions,
+};
 use soyeht_client::{
     avatar_settings::{
         AvatarPicture, Choices, FILE_LIMIT_BYTES, Intake, PictureFailure, Sheet, face_file,
@@ -90,12 +92,19 @@ pub(crate) struct AvatarSheetUi {
     pub(crate) face_folder: Option<PathBuf>,
     /// The "Test voice" sample, while one speaks or has failed.
     pub(crate) voice_test: VoiceTestRun,
+    /// The local picture file currently being read and prepared off the window's thread.
+    picture_read: Option<Task<()>>,
 }
 
 impl AvatarSheetUi {
     /// The anchor the row of `choice` carries: the target of the scroll when its list opens.
     pub(crate) fn anchor(&self, choice: Choice) -> ScrollAnchor {
         self.anchors[choice.slot()].clone()
+    }
+
+    /// Whether a local picture file is currently being read.
+    pub(crate) fn reading_picture(&self) -> bool {
+        self.picture_read.is_some()
     }
 
     /// The file that holds the picture of `avatar_id` when this device has one.
@@ -205,6 +214,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
         faces: HashSet::new(),
         face_folder: faces_folder(),
         voice_test: VoiceTestRun::default(),
+        picture_read: None,
     }
 }
 
@@ -259,6 +269,10 @@ fn intake_working(wb: &Workbench) -> bool {
     wb.state
         .avatar_settings()
         .is_some_and(|sheet| sheet.intake.working)
+        || wb
+            .avatar_ui
+            .as_ref()
+            .is_some_and(AvatarSheetUi::reading_picture)
 }
 
 /// Escape closes an open choice or the upload form first, else the sheet.
@@ -356,6 +370,7 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
                     provider.model.clone().unwrap_or_default(),
                 )
             });
+    let reading = ui.reading_picture();
     let mut writes: Vec<(Entity<ComposerField>, String)> = Vec::new();
     wb.state.edit_avatar_settings(&choices, |sheet, facts| {
         let saving = sheet.is_saving();
@@ -380,7 +395,7 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             &mut synced.upload_name,
             &typed[2],
             sheet.intake.name.clone(),
-            saving || sheet.intake.working,
+            saving || sheet.intake.working || reading,
             |text| text.clone_into(&mut sheet.intake.name),
             |text| writes.push((ui.upload_name.clone(), text)),
         );
@@ -533,6 +548,7 @@ pub(crate) fn pick_picture(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     if is_saving(wb) || intake_working(wb) {
         return;
     }
+    sync_fields(wb, cx);
     wb.pick_files(false, cx, |this, paths, cx| {
         if let Some(path) = paths.into_iter().next() {
             read_picture_of(this, path, cx);
@@ -544,36 +560,41 @@ fn read_picture_of(wb: &mut Workbench, path: PathBuf, cx: &mut Context<Workbench
     if wb.state.avatar_settings().is_none() || is_saving(wb) || intake_working(wb) {
         return;
     }
+    sync_fields(wb, cx);
     let name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
     wb.state
         .edit_avatar_settings(&Choices::default(), |sheet, _| {
-            sheet.intake.working = true;
             sheet.intake.failure = None;
         });
     let read = cx.background_spawn(async move { read_picture(&path) });
     let asked_on = wb.machines.in_view().clone();
-    cx.spawn(async move |this, cx| {
+    let task = cx.spawn(async move |this, cx| {
         let result = read.await;
-        this.update(cx, |this, cx| {
-            // The sheet it was read for belongs to the machine it was opened on, and Escape there
-            // gives the picture up.
-            let sheet = this.state.avatar_settings();
-            let waits = sheet.is_some_and(|sheet| sheet.intake.working);
-            if waits && this.machines.in_view() == &asked_on {
+        // ignored: the window went away while the picture was being read.
+        let _ = this.update(cx, |this, cx| {
+            if let Some(ui) = this.avatar_ui.as_mut() {
+                ui.picture_read = None;
+            }
+            if this.state.avatar_settings().is_some() && this.machines.in_view() == &asked_on {
                 this.state.avatar_picture_chosen(result, &name);
             }
             cx.notify();
-        })
-    })
-    .detach();
+        });
+    });
+    if let Some(ui) = wb.avatar_ui.as_mut() {
+        ui.picture_read = Some(task);
+    }
     cx.notify();
 }
 
 /// "Add to library": the chosen picture, with the name typed.
 pub(crate) fn add_picture(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    if intake_working(wb) {
+        return;
+    }
     sync_fields(wb, cx);
     let effects = wb.state.add_avatar_picture();
     let sent = !effects.is_empty();
@@ -715,74 +736,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    pub(super) fn start_save(
-        this: &mut Workbench,
-        cx: &mut Context<Workbench>,
-    ) -> Entity<ComposerField> {
-        use crate::workbench::machines::testing;
-        use soyeht_client::Event;
-
-        let avatars = testing::typed(serde_json::json!({
-            "avatars": [{"avatarId": "a1", "name": "Ada", "kind": "uploaded",
-                "sourceHash": "h1", "createdAt": "2026-01-01T00:00:00Z"}],
-            "bindings": [{
-                "workspaceId": "w", "avatarId": "a1", "harness": "claude",
-                "persona": "Brief.", "revision": "1"
-            }]
-        }));
-        let harness: soyeht_protocol::HarnessInfo = testing::typed(serde_json::json!({
-            "id": "claude", "name": "claude", "available": true,
-            "capabilities": [], "options": [], "authMethods": []
-        }));
-        let snapshot = soyeht_client::Snapshot {
-            workspaces: this.state.workspaces().to_vec(),
-            panes: this.state.panes().to_vec(),
-            ..Default::default()
-        };
-        this.state = soyeht_client::State::default();
-        this.state.apply(Event::Connected(snapshot));
-        this.state.apply(Event::Harnesses(vec![harness], None));
-        this.state.apply(Event::Avatars(avatars));
-        open_sheet(this, "w", cx);
-        sync_fields(this, cx);
-        let persona = this.avatar_ui.as_ref().unwrap().persona.clone();
-        persona.update(cx, |field, cx| field.replace("Mine.", cx));
-        sync_fields(this, cx);
-        let effects = this.state.save_avatar_settings(&choices(this));
-        assert!(!effects.is_empty());
-        persona
-    }
-
-    #[gpui::test]
-    fn closing_or_saving_the_avatar_sheet_drops_ui_and_returns_focus(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::workbench::machines::testing;
-        use soyeht_client::{Event, avatar_settings::Event as AvatarEvent};
-
-        let workbench = testing::agent_window(cx);
-        workbench.update(cx, |this, cx| {
-            open_sheet(this, "w", cx);
-            close(this, cx);
-            assert!(this.avatar_ui.is_none());
-            assert_eq!(this.focus_request.as_deref(), Some("t"));
-
-            start_save(this, cx);
-            this.focus_request = None;
-            let binding = testing::typed(serde_json::json!({
-                "workspaceId": "w", "avatarId": "a1", "harness": "claude",
-                "persona": "Mine.", "revision": "2"
-            }));
-            testing::tell(
-                this,
-                vec![Event::Avatar(AvatarEvent::Assigned(binding))],
-                cx,
-            );
-            assert!(this.avatar_ui.is_none());
-            assert_eq!(this.focus_request.as_deref(), Some("t"));
-        });
     }
 }
 

@@ -11,7 +11,7 @@ use soyeht_protocol::{
     Avatar, AvatarPackageReadParams, AvatarPackageReadResult, ErrorKind, Request, limits,
 };
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -43,10 +43,11 @@ pub enum Kept {
 /// requests' answers, not a flood of them.
 static FETCH: Mutex<()> = Mutex::new(());
 /// An install, a removal and a prune take turns, so a folder is never removed while it is being
-/// written. None of them waits for a download.
-static TURN: Mutex<()> = Mutex::new(());
+/// written. None of them waits for a download. Each folder's counter advances on `forget` or
+/// `prune` so a download that began before it does not install over the removal.
+static TURN: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 
-fn in_turn() -> MutexGuard<'static, ()> {
+fn in_turn() -> MutexGuard<'static, BTreeMap<PathBuf, u64>> {
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -183,19 +184,25 @@ impl Packages {
         entries: &[Entry],
         reader: &dyn PackageReader,
     ) -> Result<Kept> {
-        let already =
-            || self.kept_hash(avatar_id).as_deref() == Some(hash) && files_present(folder, entries);
         let _fetch = FETCH.lock().unwrap_or_else(PoisonError::into_inner);
-        if already() {
-            return Ok(Kept::Already);
-        }
+        let epoch = {
+            let mut turns = in_turn();
+            if self.kept_hash(avatar_id).as_deref() == Some(hash) && files_present(folder, entries)
+            {
+                return Ok(Kept::Already);
+            }
+            *turns.entry(folder.to_path_buf()).or_insert(0)
+        };
         let mut files = Vec::with_capacity(entries.len());
         for entry in entries {
             let data = read_file(reader, avatar_id, hash, entry)?;
             check_file(entry, &data).map_err(|error| Error::Invalid(error.kind()))?;
             files.push((entry.path.as_str(), data));
         }
-        let _turn = in_turn();
+        let turns = in_turn();
+        if turns.get(folder).copied() != Some(epoch) {
+            return Err(Error::Invalid("package_superseded"));
+        }
         self.install(avatar_id, hash, &files)?;
         Ok(Kept::Newly)
     }
@@ -217,8 +224,10 @@ impl Packages {
 
     /// Removes the package kept for `avatar_id`.
     pub fn forget(&self, avatar_id: &str) {
-        let _turn = in_turn();
+        let mut turns = in_turn();
         if let Ok(folder) = self.folder(avatar_id) {
+            let epoch = turns.entry(folder.clone()).or_insert(0);
+            *epoch = epoch.wrapping_add(1);
             remove_folder(&folder);
         }
     }
@@ -226,7 +235,17 @@ impl Packages {
     /// Removes the packages of the avatars that are not in `library`, and what an install that did
     /// not finish left. The fixture is the person's own and stays.
     pub fn prune(&self, library: &HashSet<String>) {
-        let _turn = in_turn();
+        let mut turns = in_turn();
+        for (folder, epoch) in turns.iter_mut() {
+            if folder.parent() == Some(self.root.as_path())
+                && folder
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| is_folder_name(name) && !library.contains(name))
+            {
+                *epoch = epoch.wrapping_add(1);
+            }
+        }
         let names = match fs::read_dir(&self.root) {
             Ok(names) => names,
             // No folder, so nothing is kept.
@@ -374,12 +393,11 @@ mod concurrency_tests {
         }
     }
 
-    #[test]
-    fn a_slow_download_does_not_block_forgetting_another_avatar() {
-        let root = std::env::temp_dir().join(format!("soyeht-turn-{}", uuid::Uuid::new_v4()));
-        let other = root.join("other");
-        fs::create_dir_all(&other).unwrap();
-        fs::write(other.join(DOCUMENT), b"{}").unwrap();
+    fn fetch_while_paused(
+        packages: &Packages,
+        avatar_id: &str,
+        during_download: impl FnOnce() + Send,
+    ) -> (Result<Kept>, String) {
         let data = b"{\"version\":1}".to_vec();
         let hash: String = Sha256::digest(&data)
             .iter()
@@ -393,24 +411,38 @@ mod concurrency_tests {
             release: Mutex::new(release_rx),
             data,
         };
-        let packages = Packages::new(root.clone());
-        let folder = packages.folder("slow").unwrap();
-        let (done_tx, done_rx) = mpsc::channel();
-        let (forgot_in_time, fetched) = std::thread::scope(|scope| {
-            let fetch =
-                scope.spawn(|| packages.fetch_checked("slow", &folder, &hash, &[entry], &reader));
+        let folder = packages.folder(avatar_id).unwrap();
+        let fetched = std::thread::scope(|scope| {
+            let fetch = scope
+                .spawn(|| packages.fetch_checked(avatar_id, &folder, &hash, &[entry], &reader));
             entered_rx.recv_timeout(Duration::from_secs(30)).unwrap();
-            let forget = scope.spawn(|| {
-                packages.forget("other");
-                // ignored: the receiver may have timed out.
-                let _ = done_tx.send(());
-            });
-            let forgot_in_time = done_rx.recv_timeout(Duration::from_secs(30)).is_ok();
+            during_download();
             // ignored: the reader may already have finished.
             let _ = release_tx.send(());
-            forget.join().unwrap();
-            let fetched = fetch.join().unwrap();
-            (forgot_in_time, fetched)
+            fetch.join().unwrap()
+        });
+        (fetched, hash)
+    }
+
+    #[test]
+    fn a_slow_download_does_not_block_forgetting_another_avatar() {
+        let root = std::env::temp_dir().join(format!("soyeht-turn-{}", uuid::Uuid::new_v4()));
+        let other = root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(DOCUMENT), b"{}").unwrap();
+        let packages = Packages::new(root.clone());
+        let mut forgot_in_time = false;
+        let (fetched, hash) = fetch_while_paused(&packages, "slow", || {
+            let (done_tx, done_rx) = mpsc::channel();
+            std::thread::scope(|scope| {
+                let forget = scope.spawn(|| {
+                    packages.forget("other");
+                    // ignored: the receiver may have timed out.
+                    let _ = done_tx.send(());
+                });
+                forgot_in_time = done_rx.recv_timeout(Duration::from_secs(30)).is_ok();
+                forget.join().unwrap();
+            });
         });
         let kept = packages.kept_hash("slow");
         let other_exists = other.exists();
@@ -422,5 +454,28 @@ mod concurrency_tests {
         assert!(!other_exists);
         assert_eq!(fetched.unwrap(), Kept::Newly);
         assert_eq!(kept.as_deref(), Some(hash.as_str()));
+    }
+
+    #[test]
+    fn forgetting_or_pruning_during_a_download_skips_install() {
+        let root = std::env::temp_dir().join(format!("soyeht-race-{}", uuid::Uuid::new_v4()));
+        let packages = Packages::new(root.clone());
+        let (forgotten, _) = fetch_while_paused(&packages, "a1", || packages.forget("a1"));
+        assert!(matches!(
+            forgotten,
+            Err(Error::Invalid("package_superseded"))
+        ));
+        assert_eq!(packages.kept_hash("a1"), None);
+        assert!(!root.join("a1").exists());
+
+        let (pruned, _) = fetch_while_paused(&packages, "a1", || packages.prune(&HashSet::new()));
+        assert!(matches!(pruned, Err(Error::Invalid("package_superseded"))));
+        assert_eq!(packages.kept_hash("a1"), None);
+        assert!(!root.join("a1").exists());
+
+        let (kept, hash) = fetch_while_paused(&packages, "a1", || {});
+        assert_eq!(kept.unwrap(), Kept::Newly);
+        assert_eq!(packages.kept_hash("a1").as_deref(), Some(hash.as_str()));
+        remove_folder(&root);
     }
 }
