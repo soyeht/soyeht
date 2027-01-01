@@ -248,11 +248,12 @@ impl TerminalCapture {
     }
 
     fn start_overflow(&self, timestamp_ms: i64, bytes: u64) -> Result<()> {
-        *self
+        let gap = RawByteGap::new(timestamp_ms, bytes)?;
+        let mut guard = self
             .overflow
             .lock()
-            .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))? =
-            Some(RawByteGap::new(timestamp_ms, bytes)?);
+            .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))?;
+        *guard = Some(gap);
         self.overflow_active.store(true, Ordering::Release);
         Ok(())
     }
@@ -487,11 +488,14 @@ fn flush_gap(
     projection: &mut TerminalProjection,
     recorder: &ObservationRecorder,
 ) -> Result<bool> {
-    let gap = overflow
-        .lock()
-        .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))?
-        .take();
-    overflow_active.store(false, Ordering::Release);
+    let gap = {
+        let mut guard = overflow
+            .lock()
+            .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))?;
+        let gap = guard.take();
+        overflow_active.store(false, Ordering::Release);
+        gap
+    };
     let Some(gap) = gap else { return Ok(false) };
     let record = projection.record_byte_gap(
         gap.first_timestamp_ms,

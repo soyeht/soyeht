@@ -54,7 +54,8 @@ impl Core {
         connection: &str,
         params: &Value,
     ) -> Result<Outcome> {
-        if params["on"].as_bool() == Some(true) && !self.capture_build_ready() {
+        let on = params["on"].as_bool();
+        if on == Some(true) && !self.capture_build_ready() {
             let pane_id = errors::param_str(params, "paneId")?;
             let pane = self
                 .panes
@@ -73,8 +74,16 @@ impl Core {
                 core.pane_experiment_set(&connection, &params)
             }));
         }
-        self.pane_edit(connection, method::PANE_EXPERIMENT_SET, params)
-            .map(Outcome::Reply)
+        let reply = self.pane_edit(connection, method::PANE_EXPERIMENT_SET, params)?;
+        if on == Some(false)
+            && self
+                .capture_restore
+                .remove(errors::param_str(params, "paneId")?)
+            && self.capture_restore.is_empty()
+        {
+            self.capture_restore_deadline = None;
+        }
+        Ok(Outcome::Reply(reply))
     }
 
     /// `pane.experiment.hook`. A hook that arrives while the captures a restart left on still
@@ -615,6 +624,53 @@ mod tests {
             "params":{"paneId":PANE,"on":true,"idempotencyKey":"editor"}
         });
         assert!(core.dispatch(&connection, editor).is_err());
+        GATE.release();
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn turning_off_a_restoring_capture_unfreezes_the_pane_before_the_hash_finishes() {
+        static GATE: Gate = Gate::new();
+        static CELL: EngineBuildCell = EngineBuildCell::new(|| GATE.hash());
+        let directory = std::env::temp_dir().join(format!("sn-cap-off-{}", Uuid::new_v4()));
+        let (mut core, drains) = recording_core(&directory, &CELL);
+        let connection = signed_connection(&mut core);
+        core.restore_experiment_captures().unwrap();
+
+        let disable = json!({
+            "jsonrpc":"2.0","id":"disable","method":"pane.experiment.set",
+            "params":{"paneId":PANE,"on":false,"idempotencyKey":"disable-once"}
+        });
+        let Outcome::Reply(reply) = core.dispatch(&connection, disable).unwrap() else {
+            panic!("turning capture off must answer at once")
+        };
+        assert_eq!(reply["capture"]["on"], false);
+        assert!(!core.capture_restore_pending(PANE));
+        assert!(core.capture_restore_deadline.is_none());
+        tick_until(&mut core, "the pane stayed frozen", |_| {
+            !drains.lock().unwrap().is_empty()
+        });
+        GATE.release();
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn exporting_a_pane_whose_capture_is_restoring_is_rejected_as_busy() {
+        static GATE: Gate = Gate::new();
+        static CELL: EngineBuildCell = EngineBuildCell::new(|| GATE.hash());
+        let directory = std::env::temp_dir().join(format!("sn-cap-export-{}", Uuid::new_v4()));
+        let mut core = terminal_core(&directory, true, &CELL);
+        core.restore_experiment_captures().unwrap();
+        let connection = signed_connection(&mut core);
+
+        let export = json!({
+            "jsonrpc":"2.0","id":"export","method":"pane.experiment.export",
+            "params":{
+                "paneIds":[PANE],"fromMs":"0","toMs":"100","idempotencyKey":"export-restoring"
+            }
+        });
+        let error = core.dispatch(&connection, export).err().unwrap();
+        assert_eq!(errors::kind(&error), soyeht_protocol::ErrorKind::PaneBusy);
         GATE.release();
         crate::test_paths::remove_after(core, directory);
     }
