@@ -90,6 +90,12 @@ public final class MachineRegistry {
   @ObservationIgnored let makeId: () -> String
   /// The credential of each paired machine; nil in a build that keeps none.
   @ObservationIgnored let vault: (any MachineVault)?
+  /// The client of a connection that only takes this computer's device off a machine's list.
+  @ObservationIgnored var revoker: (DeviceCredential) -> EngineClient = {
+    EngineClient(credential: $0)
+  }
+  /// How long a machine is asked to take this computer's device off its list.
+  @ObservationIgnored var revokeWait = ReconnectBackoff.liveProbe.deadline
   /// What says that the system woke or its network path changed; nil in a build that watches none.
   @ObservationIgnored private let wakeSignals: (any WakeSignals)?
   @ObservationIgnored private var unwatch: (@Sendable () -> Void)?
@@ -225,6 +231,7 @@ public final class MachineRegistry {
     handles.remove(at: index)
     identities.remove(.machine(id))
     if selection == .machine(id) { selection = .local }
+    retrySameEngine()
     try vault?.forget(machineId: id)
   }
 
@@ -235,6 +242,12 @@ public final class MachineRegistry {
     guard let handle = handles.first(where: { $0.id == id }),
       case .engine(.changed(let engineId)) = handle.client.routeProblem
     else { return }
+    if identities.engines(in: [.local] + handles.map { .machine($0.id) }).contains(where: {
+      $0.0 != .machine(id) && $0.1 == engineId
+    }) {
+      handle.client.endRoute(with: .engine(.sameEngine))
+      throw MachineError.alreadyHere(.removed)
+    }
     var updated = handle.machine
     updated.engineId = engineId
     guard let fresh = makeClient(updated) else { return }
@@ -246,6 +259,15 @@ public final class MachineRegistry {
     handle.lingerDismissed = false
     handle.client = fresh
     fresh.start()
+    retrySameEngine()
+  }
+
+  /// Dials again the machines held back because another one had their engine, once that changes.
+  /// A paired one is held back only by this computer's own engine, which stays.
+  private func retrySameEngine() {
+    for handle in handles where handle.machine.route != .paired {
+      if case .engine(.sameEngine) = handle.client.routeProblem { handle.client.retry() }
+    }
   }
 
   func makeHandle(_ machine: SavedMachine) -> MachineHandle? {

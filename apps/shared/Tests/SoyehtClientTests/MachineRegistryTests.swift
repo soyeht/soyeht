@@ -68,12 +68,16 @@
       return (registry, launcher)
     }
 
-    /// A registry with one paired machine, `m1`, on the engine `e1`.
+    /// A registry with the paired machine `m1` on the engine `e1`, first, and `m2` on `e2`.
     private func pairedMachine() throws -> (MachineRegistry, MachineHandle) {
       let store = MemoryStore()
-      try store.save([SavedMachine(id: "m1", name: "Me", route: .paired, engineId: "e1")])
+      try store.save([
+        SavedMachine(id: "m1", name: "Me", route: .paired, engineId: "e1"),
+        SavedMachine(id: "m2", name: "Box", route: .paired, engineId: "e2"),
+      ])
       let vault = MemoryVault()
       try vault.save(savedAccess(engineId: "e1"), machineId: "m1")
+      try vault.save(savedAccess(engineId: "e2"), machineId: "m2")
       let registry = MachineRegistry(
         local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
       let handle = try #require(registry.handles.first)
@@ -150,11 +154,16 @@
       #expect(words.hasPrefix(ClientPolicy.machineNotSaved))
     }
 
-    @Test func aPairedRouteToTheLocalEngineGivesWayAndTheLocalOneIsAdmitted() throws {
+    @Test func aPairedRouteToTheLocalEngineGivesWayAndTheLocalOneIsAdmitted() async throws {
       let (registry, handle) = try pairedMachine()
       #expect(registry.local.identityGate?("e1") == .admitted)
       #expect(handle.status.state == .sameEngine)
       #expect(handle.status.text == ClientPolicy.machineSameEngine)
+      // Another machine that leaves does not bring it back beside the local one.
+      registry.revoker = countingRevokeDial {}
+      registry.revokeWait = .seconds(600)
+      #expect(try await registry.remove("m2") == .removed)
+      #expect(handle.status.state == .sameEngine)
     }
 
     @Test func theLogoutWarningStaysDismissedForThatMachineAlone() throws {
@@ -286,7 +295,9 @@
       #expect(duplicate == .removed && calls == 1)
       reply?.resume(returning: .object(["deviceId": .string("d1")]))
       let result = try await first.value
-      #expect(result == .removed && !registry.removing.contains("m1") && registry.handles.isEmpty)
+      #expect(
+        result == .removed && !registry.removing.contains("m1")
+          && registry.handles.map(\.id) == ["m2"])
     }
 
     @Test func aMachineThatCannotBeSavedIsNotHalfAdded() async throws {
@@ -518,6 +529,125 @@
       #expect(handle.status.text == RouteEndReason.version.text)
       #expect(launcher.launches("ana@box") == launchesBefore + 1)
       registry.stop()
+    }
+
+    @Test func aDisplacedSameEngineMachineRetriesAfterTheHolderLeavesOrMoves() async throws {
+      let (registry, launcher) = try registry([
+        "a": { [e1 = claiming("e1"), e2 = claiming("e2")] in $0 == 1 ? e1($0) : e2($0) },
+        "b": claiming("e1"),
+        "c": claiming("e1"),
+      ])
+      let a = try registry.add(name: "A", target: "a")
+      #expect(await settles(within: 1500) { a.machine.engineId == "e1" })
+      let b = try registry.add(name: "B", target: "b")
+      #expect(await settles(within: 1500) { b.status.state == .sameEngine })
+      // A moves to e2 and the person confirms: B retries and claims e1.
+      a.client.stop()
+      a.client.start()
+      #expect(await settles(within: 1500) { a.status.state == .changed })
+      try registry.confirmChange(of: a.id)
+      #expect(
+        await settles(within: 1500) {
+          b.machine.engineId == "e1" && b.client.routeProblem == nil
+        })
+      #expect(launcher.launches("b") >= 2)
+      // C is displaced by B on e1; removing B lets C retry and claim e1.
+      let c = try registry.add(name: "C", target: "c")
+      #expect(await settles(within: 1500) { c.status.state == .sameEngine })
+      try await registry.remove(b.id)
+      #expect(
+        await settles(within: 1500) {
+          c.machine.engineId == "e1" && c.client.routeProblem == nil
+        })
+      #expect(launcher.launches("c") >= 2)
+      registry.stop()
+    }
+
+    @Test func confirmingAChangedEngineAlreadyHeldByAnotherOrLocalIsRefused() async throws {
+      let store = MemoryStore()
+      let (registry, _) = try registry(
+        [
+          "a": { [e1 = claiming("e1"), e2 = claiming("e2")] in $0 == 1 ? e1($0) : e2($0) },
+          "b": claiming("e2"),
+          "c": { [e4 = claiming("e4"), e3 = claiming("e3")] in $0 == 1 ? e4($0) : e3($0) },
+        ], store: store)
+      let a = try registry.add(name: "A", target: "a")
+      #expect(await settles(within: 1500) { a.machine.engineId == "e1" })
+      a.client.stop()
+      a.client.start()
+      #expect(await settles(within: 1500) { a.status.state == .changed })
+      let b = try registry.add(name: "B", target: "b")
+      #expect(await settles(within: 1500) { b.machine.engineId == "e2" })
+      #expect(throws: MachineError.alreadyHere(.removed)) { try registry.confirmChange(of: a.id) }
+      #expect(a.status.state == .sameEngine && a.machine.engineId == "e1")
+      #expect(try store.load().first { $0.id == a.id }?.engineId == "e1")
+
+      let c = try registry.add(name: "C", target: "c")
+      #expect(await settles(within: 1500) { c.machine.engineId == "e4" })
+      c.client.stop()
+      c.client.start()
+      #expect(await settles(within: 1500) { c.status.state == .changed })
+      #expect(registry.local.identityGate?("e3") == .admitted)
+      #expect(throws: MachineError.alreadyHere(.removed)) { try registry.confirmChange(of: c.id) }
+      #expect(c.status.state == .sameEngine && c.machine.engineId == "e4")
+      #expect(try store.load().first { $0.id == c.id }?.engineId == "e4")
+      registry.stop()
+    }
+
+    private func countingRevokeDial(
+      _ hit: @escaping @MainActor () -> Void
+    ) -> (DeviceCredential) -> EngineClient {
+      { _ in
+        let client = EngineClient(socket: "")
+        client.connected = true
+        client.requestStub = { method, _ in
+          guard method == .deviceRevoke else { throw ClientFailure.invalidFrame }
+          hit()
+          return .object(["deviceId": .string("d1")])
+        }
+        return client
+      }
+    }
+
+    @Test func aCancelledPairingIsNotKeptAndRevokesItsCredential() async throws {
+      let store = MemoryStore()
+      let vault = MemoryVault()
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
+      var revoked = 0
+      registry.revoker = countingRevokeDial { revoked += 1 }
+      registry.revokeWait = .seconds(600)
+      let credential = try savedAccess(engineId: "e1")
+      let task = Task { @MainActor in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await registry.keepPaired(
+          credential, name: "Box", address: credential.address, vault: vault)
+      }
+      await #expect(throws: CancellationError.self) { _ = try await task.value }
+      #expect(revoked == 1 && vault.count == 0 && registry.handles.isEmpty)
+      #expect(try store.load().isEmpty)
+    }
+
+    @Test func removingAPairedMachineRevokesWhenDisconnectedAndResendsOnRedial() async throws {
+      let (disconnected, handle) = try pairedMachine()
+      var disconnectedRevokes = 0
+      disconnected.revoker = countingRevokeDial { disconnectedRevokes += 1 }
+      disconnected.revokeWait = .seconds(600)
+      #expect(!handle.client.connected)
+      #expect(try await disconnected.remove(handle.id) == .removed)
+      #expect(disconnectedRevokes == 1 && disconnected.handles.map(\.id) == ["m2"])
+
+      let (redialed, live) = try pairedMachine()
+      live.client.connected = true
+      live.client.requestStub = { method, _ in
+        guard method == .deviceRevoke else { throw ClientFailure.invalidFrame }
+        throw ClientFailure.disconnected
+      }
+      var redialRevokes = 0
+      redialed.revoker = countingRevokeDial { redialRevokes += 1 }
+      redialed.revokeWait = .seconds(600)
+      #expect(try await redialed.remove(live.id) == .removed)
+      #expect(redialRevokes == 1 && redialed.handles.map(\.id) == ["m2"])
     }
   }
 #endif
