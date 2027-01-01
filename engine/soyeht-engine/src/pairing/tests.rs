@@ -519,3 +519,41 @@ async fn clearing_a_tailnet_change_notifies_open_windows_on_confirm_and_revert()
     code_tests::begin(&mut rig, &phone3, &w2, "Test phone", 77).unwrap();
     assert!(tailnet_events(&mut rig, &second).await.is_empty());
 }
+
+#[tokio::test]
+async fn disconnecting_the_window_denies_pending_requests_and_notifies_waiting_devices() {
+    let mut rig = code_tests::Rig::new(Approval::PersonsCode);
+    let app = rig.connect(true, false);
+    let window = rig.open_window(&app);
+    let proved = test_device::pair_with(&mut rig, &window, 81, "Waiting phone");
+    let code = test_device::code_of(&proved);
+    let unproved_conn = rig.connect(false, false);
+    let unproved = code_tests::begin(&mut rig, &unproved_conn, &window, "Early phone", 82).unwrap();
+    let unproved_id = unproved["requestId"].as_str().unwrap().to_owned();
+    rig.notifications(&proved.connection).await;
+    rig.notifications(&unproved_conn).await;
+
+    rig.core.disconnect(&app).unwrap();
+
+    let result = code_tests::pair_result(&mut rig, &proved.connection).await;
+    assert_eq!(result["requestId"], proved.request);
+    assert_eq!(result["approved"], false);
+    assert_eq!(result["reason"], "Denied on the computer");
+    assert!(rig.notifications(&unproved_conn).await.is_empty());
+    assert_eq!(
+        rig.core.pending_pair(&proved.request).unwrap().approved,
+        Some(false)
+    );
+    assert_eq!(
+        rig.core.pending_pair(&unproved_id).unwrap().approved,
+        Some(false)
+    );
+    let now = rig.core.now_unix();
+    assert_eq!(
+        rig.core
+            .pairing
+            .codes
+            .check(&proved.request, Some(&code), now),
+        Verdict::NoCode
+    );
+}
