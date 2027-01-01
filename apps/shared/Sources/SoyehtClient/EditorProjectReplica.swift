@@ -60,21 +60,39 @@ extension EngineClient {
         closeUnreadDirectory(workspaceId, path: directory, error)
       }
     }
-    do {
+    await synchronizeProjectWatch(workspaceId)
+  }
+
+  /// Has the engine watch the folders that are open, one request at a time: each replaces the
+  /// one before, so two at once could leave an older list.
+  private func synchronizeProjectWatch(_ workspaceId: String) async {
+    guard editorWorkspace.watching.insert(workspaceId).inserted else { return }
+    defer { editorWorkspace.watching.remove(workspaceId) }
+    while connected {
       let watched = projectTree(workspaceId).watchedDirectories
       if editorWorkspace.watched[workspaceId] != watched {
-        _ = try await request(
-          .projectTreeWatch,
-          .encoded(ProjectTreeWatchParams(workspaceId: workspaceId, paths: watched)))
+        let connection = connectionRevision
+        do {
+          _ = try await request(
+            .projectTreeWatch,
+            .encoded(ProjectTreeWatchParams(workspaceId: workspaceId, paths: watched)))
+        } catch is CancellationError {
+          return
+        } catch {
+          tell(error)
+          return
+        }
+        guard editorWorkspace.trees[workspaceId] != nil else { return }
+        // A watch belongs to its connection: the new one has none yet.
+        guard connectionRevision == connection else { continue }
         editorWorkspace.watched[workspaceId] = watched
       }
       guard let settled = editorWorkspace.trees[workspaceId]?.settleWatched(watched) else { return }
       if settled.leavesOut { tell(ProjectTreeWatchLimitNotice()) }
       _ = await refreshDirectories(workspaceId, paths: settled.stale)
-    } catch is CancellationError {
-      return
-    } catch {
-      tell(error)
+      if editorWorkspace.watched[workspaceId] == projectTree(workspaceId).watchedDirectories {
+        return
+      }
     }
   }
 

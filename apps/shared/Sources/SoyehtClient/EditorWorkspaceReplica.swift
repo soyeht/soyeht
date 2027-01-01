@@ -16,6 +16,7 @@ public struct EditorWorkspaceReplica: Sendable {
   /// The workspaces whose folder the engine could not find on its last listing of the project.
   var missingFolders: Set<String> = []
   var watched: [String: [String]] = [:]
+  var watching: Set<String> = []
   /// The connection each workspace's tabs and watches were last loaded on;
   /// watches belong to a connection, so a new one starts them over.
   var tabsConnection: [String: UInt64] = [:]
@@ -48,6 +49,7 @@ public struct EditorWorkspaceReplica: Sendable {
     refusals = refusals.filter { isKept($0.key) }
     missingFolders = missingFolders.filter(isKept)
     watched = watched.filter { isKept($0.key) }
+    watching = watching.filter(isKept)
     tabsConnection = tabsConnection.filter { isKept($0.key) }
     treeConnection = treeConnection.filter { isKept($0.key) }
     tabsRevision = tabsRevision.filter { isKept($0.key) }

@@ -356,3 +356,56 @@ private func expandedTree(folderNames: [String]) -> EditorProjectTree {
   tree.apply(listing(names[limit - 1], []))
   #expect(tree.settleWatched(tree.watchedDirectories) == ([], true))
 }
+
+@MainActor @Test func concurrentProjectTreeSyncSerializesWatchesAndReconcilesLatestTree()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/editor-project-watch-sync.sock")
+  client.connected = true
+  client.editorWorkspace.treeConnection["workspace-1"] = client.connectionRevision
+  var tree = EditorProjectTree()
+  tree.apply(listing("", [("src", true), ("tests", true)]))
+  client.editorWorkspace.trees["workspace-1"] = tree
+  client.editorWorkspace.watched["workspace-1"] = [""]
+
+  var watchCalls: [[String]] = []
+  var holdFirstWatch = true
+  var releaseWatch: CheckedContinuation<JsonValue, any Error>?
+  client.requestStub = { method, params in
+    if method == .projectTreeList {
+      let path = params["path"].string ?? ""
+      return try .encoded(listing(path, []))
+    }
+    if method == .projectTreeWatch {
+      let paths = try params.decoded(ProjectTreeWatchParams.self).paths
+      watchCalls.append(paths)
+      if holdFirstWatch {
+        holdFirstWatch = false
+        return try await withCheckedThrowingContinuation { releaseWatch = $0 }
+      }
+      return .object([:])
+    }
+    return .object([:])
+  }
+
+  let first = Task { await client.updateProjectTree("workspace-1") { $0.expand("src") } }
+  try await waitUntil { releaseWatch != nil }
+  let second = Task { await client.updateProjectTree("workspace-1") { $0.expand("tests") } }
+  await second.value
+  #expect(watchCalls == [["", "src"]])
+  releaseWatch?.resume(returning: .object([:]))
+  releaseWatch = nil
+  await first.value
+  #expect(watchCalls == [["", "src"], ["", "src", "tests"]])
+  #expect(client.editorWorkspace.watched["workspace-1"] == ["", "src", "tests"])
+
+  holdFirstWatch = true
+  let third = Task { await client.updateProjectTree("workspace-1") { $0.collapse("tests") } }
+  try await waitUntil { releaseWatch != nil }
+  let fourth = Task { await client.updateProjectTree("workspace-1") { $0.collapse("src") } }
+  await fourth.value
+  releaseWatch?.resume(returning: .object([:]))
+  await third.value
+  #expect(watchCalls.last == [""])
+  #expect(client.editorWorkspace.watched["workspace-1"] == [""])
+}
