@@ -358,6 +358,62 @@ fn a_file_the_disk_does_not_read_for_now_is_left_for_the_next_start() {
     assert_opens_whole(&directory, 20);
 }
 
+#[test]
+fn a_full_disk_reopen_retry_trims_a_straddling_record() {
+    let (directory, log) = log_of(20);
+    drop(log);
+    change(&segment(&directory, 1), |bytes| {
+        bytes.truncate(at(2) + 100);
+    });
+    full_disk::leave(Some(100));
+    let mut log = Log::open(&directory.0).unwrap();
+    full_disk::leave(None);
+    assert!(!log.is_writable());
+
+    let base = 20 * CHUNK as u64;
+    let part = |at: u64, byte: u8| -> SharedRecord {
+        Record::Data {
+            offset: at,
+            bytes: vec![byte; 100],
+        }
+        .into()
+    };
+    // First try settles the damaged file and writes the first record, then runs out of room.
+    full_disk::leave(Some(at(2) + 200));
+    let first = log
+        .prepare(vec![part(base, 1), part(base + 100, 2)])
+        .unwrap();
+    assert!(first.write().is_err());
+    full_disk::leave(None);
+
+    // Next try presents both records as one straddling record.
+    let mut both = vec![1u8; 100];
+    both.extend(vec![2u8; 100]);
+    let second = log
+        .prepare(vec![
+            Record::Data {
+                offset: base,
+                bytes: both.clone(),
+            }
+            .into(),
+        ])
+        .unwrap();
+    second.write().unwrap();
+    log.commit(&second).unwrap();
+    assert!(log.is_writable());
+    assert_eq!(log.next_offset(), base + 200);
+    let read = log.read(base, base + 200, usize::MAX).unwrap();
+    assert_eq!(read.len(), 2);
+    let got: Vec<u8> = read
+        .into_iter()
+        .flat_map(|record| match record {
+            Record::Data { bytes, .. } => bytes,
+            Record::Gap { .. } => Vec::new(),
+        })
+        .collect();
+    assert_eq!(got, both);
+}
+
 /// The sizes of the output that is not read for now are there when it is.
 #[test]
 fn a_busy_disk_costs_no_size_the_output_was_written_at() {

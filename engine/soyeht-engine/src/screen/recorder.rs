@@ -61,6 +61,7 @@ impl Recorder {
 
     /// The write of all that waits, to be made off the lock. One at a time.
     pub fn prepare_write(&mut self) -> Result<Append> {
+        self.let_go_of_written();
         let records = self.waiting.iter().cloned().collect();
         self.log.prepare(records).map_err(errors::storage)
     }
@@ -69,14 +70,64 @@ impl Recorder {
     /// is not told here, and its output waits for the next one.
     pub fn finish_write(&mut self, append: &Append) -> Result<()> {
         self.log.commit(append)?;
-        let written = self.log.next_offset();
-        while self
-            .waiting
-            .front()
-            .is_some_and(|record| record.end() <= written)
-        {
-            self.waiting.pop_front();
-        }
+        self.let_go_of_written();
         Ok(())
+    }
+
+    /// Lets go of what the log has. A log that could not be read whole at start may come back from
+    /// a write with more than what was written, up to the middle of a record that waits.
+    fn let_go_of_written(&mut self) {
+        let written = self.log.next_offset();
+        while let Some(record) = self.waiting.pop_front() {
+            if let Some(left) = record.after(written) {
+                self.waiting.push_front(left);
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_log_that_comes_back_longer_takes_what_was_queued_meanwhile() {
+        let folder = std::env::temp_dir().join(format!("soyeht-next-log-{}", uuid::Uuid::new_v4()));
+        let output = |offset, text: &[u8]| LiveRecord::Data {
+            offset,
+            bytes: Arc::new(text.to_vec()),
+        };
+        let write = |recorder: &mut Recorder| {
+            let append = recorder.prepare_write().unwrap();
+            append.write().unwrap();
+            append
+        };
+        let mut before = Recorder::new(Log::open(&folder).unwrap());
+        before.queue(output(0, b"0123456789"));
+        let append = write(&mut before);
+        before.finish_write(&append).unwrap();
+
+        let mut recorder = Recorder::new(Log::unwritable(&folder));
+        recorder.queue(output(0, b"0123"));
+        let append = write(&mut recorder);
+        recorder.queue(output(4, b"456789ab"));
+        recorder.finish_write(&append).unwrap();
+        assert_eq!(recorder.first_unwritten(), Some(10));
+        recorder.queue(output(12, b"cd"));
+        let append = write(&mut recorder);
+        recorder.finish_write(&append).unwrap();
+
+        assert!(!recorder.has_waiting());
+        let log = Log::open(&folder).unwrap();
+        let read = log.read(0, log.next_offset(), 64).unwrap();
+        let bytes = |record: Record| match record {
+            Record::Data { bytes, .. } => bytes,
+            Record::Gap { .. } => Vec::new(),
+        };
+        let all: Vec<u8> = read.into_iter().flat_map(bytes).collect();
+        assert_eq!(all, b"0123456789abcd");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

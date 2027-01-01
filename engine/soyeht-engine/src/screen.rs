@@ -215,7 +215,7 @@ impl Screen {
         let Some(first) = self.disk.as_ref().and_then(Recorder::first_unwritten) else {
             return true;
         };
-        let written = self.live.partition_point(|record| record.from() < first);
+        let written = self.live.partition_point(|record| record.end() <= first);
         let bytes: usize = self.live.range(written..).map(data_bytes).sum();
         bytes + limits::TERMINAL_PAYLOAD_BYTES <= limits::TAIL_BYTES
             && self.live.len() - written + RECORDS_OF_A_READ <= LIVE_RECORDS
