@@ -118,9 +118,10 @@ impl CloudProviders {
     }
 
     pub(crate) fn rows(&self) -> Vec<Provider> {
+        let configurations = self.configurations();
         let keys = lock(&self.keys);
         let tests = lock(&self.tests);
-        self.configurations()
+        configurations
             .into_iter()
             .map(|configuration| Provider {
                 has_key: keys.contains(&configuration.id),
@@ -142,7 +143,9 @@ impl CloudProviders {
     /// Looks at the vault for which providers have a key (attributes only, never the key), as a
     /// screen that has just appeared does: a key removed elsewhere is noticed.
     pub(crate) fn look_at_keys(&self) {
-        let present = lock(&self.store).keys_present();
+        // Held until the answer is kept: a look that began before a change never lands after it.
+        let mut store = lock(&self.store);
+        let present = store.keys_present();
         *lock(&self.keys) = present;
     }
 
