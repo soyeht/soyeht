@@ -5,7 +5,6 @@
 use super::Workbench;
 use gpui::{AppContext as _, Context};
 use soyeht_client::{
-    Engine,
     diagnostics::Failure,
     local_preferences::LocalPreferences,
     login_start::{self, LoginStart},
@@ -47,16 +46,17 @@ impl Workbench {
     /// The switch of Preferences, or "Turn on" of the question: registers or unregisters the
     /// services, and keeps the choice for the next launch.
     pub(crate) fn set_login_start(&mut self, on: bool, cx: &mut Context<Self>) {
-        if !self.login_start.begin_change(on) {
-            return;
-        }
-        cx.notify();
         // Turning it off ends the engine with its services: the window must not take that for
         // an uninstall by someone else, nor start an engine while it is under way.
         // The login service is this computer's, whichever machine is in view.
-        let Some(change) = self.machines.local_engine().map(Engine::service_change) else {
+        let Some(engine) = self.machines.local_engine() else {
             return;
         };
+        if !self.login_start.begin_change(on) {
+            return;
+        }
+        let change = engine.service_change();
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let (result, actual) = cx
                 .background_spawn(async move {
