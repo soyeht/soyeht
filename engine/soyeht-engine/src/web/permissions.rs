@@ -431,32 +431,36 @@ impl Core {
         let now = self.now_ms();
         let by = self.web_decision_actor(connection)?;
         let (result, allowed, grant) = permission_answer(&request, &params, now, &by)?;
-        let saved = self.permission_pane_state(&request, allowed)?;
-        let result_value = serde_json::to_value(&result)
-            .map_err(|_| errors::internal("Permission result serialization failed"))?;
-        let mut events = permission_events(&request, &saved, &result)?;
-        let mut extras = Vec::new();
-        if grant == Some(WebSessionGrantScope::Workspace) {
-            for other in StorePort::open_web_session_permissions_for_site(
+        let other_requests: Vec<_> = if grant == Some(WebSessionGrantScope::Workspace) {
+            StorePort::open_web_session_permissions_for_site(
                 &self.store,
                 &request.workspace_id,
                 &request.domain,
             )
             .map_err(errors::storage)?
             .into_iter()
-            .filter(|other| {
-                other.request_id != request.request_id && other.expires_ms > self.now_ms()
-            }) {
-                let other_result = PanePermissionAnswerResult {
-                    request_id: other.request_id.clone(),
-                    result: PermissionResult::Selected,
-                    option_id: Some("workspace".into()),
-                    by: by.clone(),
-                };
-                let other_saved = self.permission_pane_state(&other, true)?;
-                events.extend(permission_events(&other, &other_saved, &other_result)?);
-                extras.push((other, other_result, other_saved));
-            }
+            .filter(|other| other.request_id != request.request_id && other.expires_ms > now)
+            .collect()
+        } else {
+            Vec::new()
+        };
+        let mut excluding = vec![request.request_id.clone()];
+        excluding.extend(other_requests.iter().map(|other| other.request_id.clone()));
+        let saved = self.permission_pane_state(&request, allowed, &excluding)?;
+        let result_value = serde_json::to_value(&result)
+            .map_err(|_| errors::internal("Permission result serialization failed"))?;
+        let mut events = permission_events(&request, &saved, &result)?;
+        let mut extras = Vec::new();
+        for other in other_requests {
+            let other_result = PanePermissionAnswerResult {
+                request_id: other.request_id.clone(),
+                result: PermissionResult::Selected,
+                option_id: Some("workspace".into()),
+                by: by.clone(),
+            };
+            let other_saved = self.permission_pane_state(&other, true, &excluding)?;
+            events.extend(permission_events(&other, &other_saved, &other_result)?);
+            extras.push((other, other_result, other_saved));
         }
         let grant = grant.map(|scope| WebSessionGrant {
             workspace_id: request.workspace_id.clone(),
@@ -504,6 +508,7 @@ impl Core {
         &self,
         request: &WebPermissionRequest,
         allowed: bool,
+        excluding: &[String],
     ) -> Result<crate::model::StoredPane> {
         let mut saved = self
             .panes
@@ -512,8 +517,20 @@ impl Core {
             .stored
             .clone();
         if request.kind == PermissionRequestKind::WebSession && saved.pane.incognito != Some(true) {
+            let now = self.now_ms();
+            let other_open = StorePort::open_web_permissions(&self.store)
+                .map_err(errors::storage)?
+                .into_iter()
+                .any(|other| {
+                    other.pane_id == request.pane_id
+                        && other.kind == PermissionRequestKind::WebSession
+                        && other.expires_ms > now
+                        && !excluding.iter().any(|id| id == &other.request_id)
+                });
             let site = pane_host(&saved.pane).unwrap_or_else(|| request.domain.clone());
-            saved.pane.web_session = Some(if allowed && site == request.domain {
+            saved.pane.web_session = Some(if other_open {
+                WebSessionState::PermissionRequired
+            } else if allowed && site == request.domain {
                 WebSessionState::Granted
             } else {
                 self.site_session(&saved.pane.workspace_id, &site)?
@@ -699,7 +716,8 @@ impl Core {
             option_id: None,
             by: DecisionBy::System,
         };
-        let saved = self.permission_pane_state(&request, false)?;
+        let saved =
+            self.permission_pane_state(&request, false, std::slice::from_ref(&request.request_id))?;
         let events = permission_events(&request, &saved, &result)?;
         let request_id = request.request_id.clone();
         let mutation = StorePort::mutate(

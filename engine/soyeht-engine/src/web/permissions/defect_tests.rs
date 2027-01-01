@@ -148,10 +148,11 @@ async fn resuming_after_permission_resets_waiter_deadline_to_command_timeout() {
     core.clock = Arc::new(FixedClock(answered_at));
     answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a4");
     let _ = next_json(&mut host_rx).await;
-    core.clock = Arc::new(FixedClock(answered_at + 29_999));
+    let deadline = answered_at + 30_000 + crate::web::host::WAIT_DEADLINE_GRACE_MS;
+    core.clock = Arc::new(FixedClock(deadline - 1));
     core.advance_web_commands().unwrap();
     assert!(is_silent(&mut caller_rx).await);
-    core.clock = Arc::new(FixedClock(answered_at + 30_000));
+    core.clock = Arc::new(FixedClock(deadline));
     core.advance_web_commands().unwrap();
     assert_eq!(
         next_json(&mut caller_rx).await["error"]["data"]["kind"],
@@ -374,6 +375,19 @@ impl Drive {
             "url":url,"title":url,"idempotencyKey":url});
         let reported = request(99, method::WEB_HOST_NAVIGATED, page);
         reply(&mut self.core, &self.host, reported);
+    }
+
+    async fn open_session(&mut self, domain: &str) -> String {
+        let cmd = self.scroll().await;
+        signed_in(&mut self.core, &self.host, &cmd["id"], &self.pane);
+        self.core
+            .store
+            .open_web_permissions()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.pane_id == self.pane && item.domain == domain)
+            .unwrap()
+            .request_id
     }
 
     /// The site of the next command that is not a navigation.
@@ -629,4 +643,39 @@ async fn remaining_caller_keeps_shared_web_command_when_other_caller_disconnects
     assert_eq!(answered["id"], 86);
     assert_eq!(answered["result"]["value"], "4");
     crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn resolving_old_session_keeps_permission_required_while_newer_is_open() {
+    let (mut drive, root) = drive().await;
+    let (host, pane) = (drive.host.clone(), drive.pane.clone());
+    let req1 = drive.open_session("example.test").await;
+
+    drive.core.clock = Arc::new(FixedClock(2_000));
+    drive.reports(2, "https://other.test/");
+    let _req2 = drive.open_session("other.test").await;
+
+    answer_permission(&mut drive.core, &host, &pane, &req1, "deny", "d1");
+    assert_eq!(
+        drive.core.panes[&pane].stored.pane.web_session,
+        Some(WebSessionState::PermissionRequired)
+    );
+
+    drive.core.clock = Arc::new(FixedClock(3_000));
+    drive.reports(3, "https://third.test/");
+    let req3 = drive.open_session("third.test").await;
+
+    drive.core.clock = Arc::new(FixedClock(2_000 + QUESTION_TIMEOUT_MS));
+    drive.core.advance_web_permissions().unwrap();
+    assert_eq!(
+        drive.core.panes[&pane].stored.pane.web_session,
+        Some(WebSessionState::PermissionRequired)
+    );
+
+    answer_permission(&mut drive.core, &host, &pane, &req3, "deny", "d3");
+    assert_eq!(
+        drive.core.panes[&pane].stored.pane.web_session,
+        Some(WebSessionState::Anonymous)
+    );
+    crate::test_paths::remove_after(drive.core, root);
 }
