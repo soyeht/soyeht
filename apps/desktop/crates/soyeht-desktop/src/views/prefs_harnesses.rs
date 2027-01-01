@@ -43,6 +43,15 @@ impl Workbench {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan_harnesses(cx))),
         );
         let harnesses = self.state.harnesses().to_vec();
+        if self
+            .prefs
+            .mode_menu
+            .as_deref()
+            .is_some_and(|id| !harnesses.iter().any(|h| h.id == id))
+        {
+            self.prefs.mode_menu = None;
+            menus::control_forgotten(cx);
+        }
         let preferred = self.state.preferences().preferred_harness.clone();
         let default = harness_picker::default_harness(&harnesses, None, preferred.as_deref())
             .map(|harness| harness.id.clone());

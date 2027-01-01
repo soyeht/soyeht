@@ -41,3 +41,18 @@ fn an_unoffered_saved_mode_shows_its_value_and_opens_the_menu(cx: &mut TestAppCo
     window.run_until_parked();
     assert!(window.debug_bounds("prefs-chip-menu").is_some());
 }
+
+#[gpui::test]
+fn the_list_of_modes_of_an_agent_that_is_gone_takes_no_escape(cx: &mut TestAppContext) {
+    let wb = testing::agent_window(cx);
+    let window = testing::draw(cx, &wb);
+    wb.update_in(window, |this, _, cx| {
+        this.toggle_menu(crate::open_menu::Menu::Settings, cx);
+        this.select_section(crate::prefs::Section::Harnesses, cx);
+        this.toggle_mode_menu("gone", cx);
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(wb.read_with(window, |this, _| !this.prefs_open()));
+}

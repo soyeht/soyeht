@@ -61,11 +61,13 @@ impl Workbench {
         let machines = super::machines::machines_button(palette, self, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
-        if hidden.is_empty() && self.menus.is_open(&Menu::Overflow) {
+        let connected = self.state.connection == Connection::Connected;
+        if (hidden.is_empty() && self.menus.is_open(&Menu::Overflow))
+            || (!connected && matches!(self.menus.current(), Some(Menu::NewPane | Menu::Inbox)))
+        {
             self.close_menu(cx);
             notify_after_draw(cx);
         }
-        let connected = self.state.connection == Connection::Connected;
         let note = super::machines::waiting_words(self).or_else(|| {
             (!connected && !matches!(self.state.connection, Connection::Connecting))
                 .then_some("Reconnecting")

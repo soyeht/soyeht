@@ -310,4 +310,22 @@ mod tests {
             assert!(!this.menus.any_open() && this.loop_form(&pane.pane_id).is_none());
         });
     }
+
+    #[gpui::test]
+    fn disconnect_closes_new_pane_and_inbox_menus(cx: &mut gpui::TestAppContext) {
+        let workbench = agent_window(cx);
+        let window = draw(cx, &workbench);
+        for menu in [Menu::NewPane, Menu::Inbox] {
+            workbench.update_in(window, |this, _, cx| {
+                this.toggle_menu(menu.clone(), cx);
+                assert!(this.menus.is_open(&menu));
+                tell(this, vec![Event::Disconnected("lost".into())], cx);
+            });
+            window.run_until_parked();
+            workbench.update_in(window, |this, _, cx| {
+                assert!(!this.menus.any_open());
+                tell(this, vec![Event::Connected(Snapshot::default())], cx);
+            });
+        }
+    }
 }
