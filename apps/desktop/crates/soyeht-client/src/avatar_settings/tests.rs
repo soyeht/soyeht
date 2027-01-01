@@ -1,6 +1,7 @@
 //! The avatar screen's rules, against the vectors the Mac's `AvatarSettingsModel` passes as well
 //! (`contracts/vectors/avatar-settings.json`), and the flow of a save through the replica.
 
+use super::save_tests::{listed, refused_as_stale, rename_fails};
 use super::*;
 use crate::{
     Effect, State,
@@ -9,7 +10,7 @@ use crate::{
     testing::{avatar, vector},
 };
 use serde_json::json;
-use soyeht_protocol::{ErrorKind, HarnessInfo};
+use soyeht_protocol::HarnessInfo;
 
 fn harness(id: &str, available: bool) -> HarnessInfo {
     serde_json::from_value(json!({"id": id, "name": id, "available": available,
@@ -18,7 +19,7 @@ fn harness(id: &str, available: bool) -> HarnessInfo {
 }
 
 /// The binding of `w` that hears in Portuguese with Whisper and speaks with Kokoro.
-fn binding(revision: &str, persona: &str) -> soyeht_protocol::AvatarBinding {
+pub(super) fn binding(revision: &str, persona: &str) -> soyeht_protocol::AvatarBinding {
     let mut bound = testing::binding(revision, persona);
     bound.hearing =
         serde_json::from_value(json!({"providerId": "whisper", "language": "pt-BR"})).ok();
@@ -94,7 +95,7 @@ pub(super) fn replica(bound: bool) -> State {
     state
 }
 
-fn edit(state: &mut State, change: impl FnOnce(&mut Sheet, &Facts)) {
+pub(super) fn edit(state: &mut State, change: impl FnOnce(&mut Sheet, &Facts)) {
     state.edit_avatar_settings(&choices(), change);
 }
 
@@ -102,7 +103,7 @@ pub(super) fn sheet(state: &State) -> &Sheet {
     state.avatar_settings().unwrap()
 }
 
-fn can_save(state: &State) -> bool {
+pub(super) fn can_save(state: &State) -> bool {
     let choices = choices();
     sheet(state).can_save(&state.avatar_facts(&choices))
 }
@@ -298,7 +299,8 @@ fn renamed_with_persona() -> State {
 }
 
 /// Saves, which first gives the workspace the avatar and sends nothing else.
-fn assigned_by_save(state: &mut State) -> commands::Assignment {
+#[track_caller]
+pub(super) fn assigned_by_save(state: &mut State) -> commands::Assignment {
     let effects = state.save_avatar_settings(&choices());
     let [Command::Assign(assignment)] = sent(&effects).as_slice() else {
         panic!("the workspace is given the avatar first: {effects:?}");
@@ -362,12 +364,7 @@ fn a_refused_save_renames_nothing_and_a_failed_rename_keeps_the_typed_name() {
     state.apply(crate::Event::Avatar(Event::Assigned(binding(
         "4", "Be warm.",
     ))));
-    let rename_failed = Command::Rename {
-        avatar_id: "a1".into(),
-        name: "Ada Lovelace".into(),
-    }
-    .failure(&crate::Error::Disconnected);
-    state.apply(crate::Event::Avatar(rename_failed));
+    rename_fails(&mut state, "a1");
     assert_eq!(
         sheet(&state).draft.edited_name.as_deref(),
         Some("Ada Lovelace")
@@ -407,37 +404,16 @@ fn saved_with_persona(persona: &str) -> State {
 #[test]
 fn a_binding_changed_elsewhere_keeps_edits_reloads_and_saves_at_once() {
     let mut state = saved_with_persona("Mine.");
-    let stale = Command::Assign(Box::new(sheet(&state).assignment("3"))).failure(
-        &crate::Error::Remote(soyeht_protocol::RpcError {
-            code: -32000,
-            message: "stale".to_owned(),
-            data: soyeht_protocol::ErrorData {
-                kind: ErrorKind::StaleVersion,
-                detail: None,
-                retry_after_sec: None,
-                move_reason: None,
-                side: None,
-            },
-        }),
-    );
+    let stale = refused_as_stale(sheet(&state).assignment("3"));
     let effects = state.apply(crate::Event::Avatar(stale.clone()));
     assert!(effects.contains(&Effect::LoadAvatars));
     assert_eq!(sheet(&state).failure.as_deref(), Some(STALE_VERSION));
     assert_eq!(sheet(&state).draft.persona, "Mine.");
 
-    let list = |b: soyeht_protocol::AvatarBinding| {
-        crate::Event::Avatars(
-            serde_json::from_value(json!({
-                "avatars": [avatar("a1", "Ada"), avatar("a2", "Bo")],
-                "bindings": [b],
-            }))
-            .unwrap(),
-        )
-    };
     // `avatar.list` lands with the other device's newer binding.
     let mut remote = binding("4", "Theirs.");
     remote.avatar_id = "a2".to_owned();
-    state.apply(list(remote));
+    state.apply(listed(remote));
     assert_eq!(sheet(&state).draft.avatar_id, "a2");
     assert_eq!(sheet(&state).draft.persona, "Mine.");
     assert!(can_save(&state));
@@ -451,7 +427,7 @@ fn a_binding_changed_elsewhere_keeps_edits_reloads_and_saves_at_once() {
     state.apply(crate::Event::Avatar(stale));
     let mut same = binding("5", "Mine.");
     same.avatar_id = "a2".to_owned();
-    state.apply(list(same));
+    state.apply(listed(same));
     assert!(!can_save(&state) && sheet(&state).failure.is_none());
 }
 
@@ -474,7 +450,7 @@ fn picture(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
     bytes
 }
 
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
     picture(image::ImageFormat::Png, width, height)
 }
 

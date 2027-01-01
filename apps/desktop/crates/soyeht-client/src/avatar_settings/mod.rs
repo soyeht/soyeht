@@ -35,4 +35,6 @@ pub(crate) use commands::run;
 #[cfg(test)]
 mod face_tests;
 #[cfg(test)]
+mod save_tests;
+#[cfg(test)]
 mod tests;
