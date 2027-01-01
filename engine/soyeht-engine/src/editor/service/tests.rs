@@ -508,3 +508,50 @@ fn replace_command_clears_save_backoff_with_save_state() {
         0
     );
 }
+
+#[test]
+fn clock_rollback_ends_save_watch_and_retry_waits() {
+    use super::super::Effect;
+    use soyeht_protocol::EditorSaveFailure;
+
+    let mut service = Service::new(Box::new(FakeFiles::default()));
+    service.insert(open_test_file("hello\n"));
+    let now = 10_000_000;
+    let rolled_back = now - 3_600_000;
+
+    service.defer_save("file-1", now);
+    assert!(service.due_saves(now + 1).is_empty());
+    assert_eq!(service.due_saves(rolled_back), vec!["file-1"]);
+    assert_eq!(service.due_saves(now + autosave_ms()), vec!["file-1"]);
+
+    service.checked_watch("file-1", now);
+    assert!(service.due_watches(now + 1).is_empty());
+    assert_eq!(service.due_watches(rolled_back), vec!["file-1"]);
+    assert_eq!(service.due_watches(now + WATCH_INTERVAL_MS), vec!["file-1"]);
+
+    // The tick wakes at once for a wait that the clock's step back ended.
+    for (_, wait) in service.waits(true) {
+        let mut next = crate::tick_due::Next::default();
+        wait.due(&mut next, rolled_back);
+        assert_eq!(next.soonest(), Some(std::time::Duration::ZERO));
+    }
+
+    service.effect_failed(
+        "file-1",
+        Effect::Save,
+        "denied",
+        EditorSaveFailure::Denied,
+        now,
+    );
+    service.effect_failed(
+        "file-1",
+        Effect::Watch,
+        "io",
+        EditorSaveFailure::Denied,
+        now,
+    );
+    assert!(service.due_saves(now + 1).is_empty());
+    assert!(service.due_watches(now + 1).is_empty());
+    assert_eq!(service.due_saves(rolled_back), vec!["file-1"]);
+    assert_eq!(service.due_watches(rolled_back), vec!["file-1"]);
+}
