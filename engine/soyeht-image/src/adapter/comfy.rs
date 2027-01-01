@@ -2,7 +2,7 @@
 //! for the job and fetch the saved picture. The graph and the places the values go are the
 //! entry's data (`Recipe`); nothing here knows which model the graph runs.
 
-use super::{Edit, Job};
+use super::{Edit, Job, retry_rate_limited, sleep_retry_after};
 use crate::{
     catalogue::{Choice, Slot},
     error::{Error, Result},
@@ -18,7 +18,7 @@ use std::{
 };
 
 const POLL: Duration = Duration::from_secs(2);
-/// Consecutive unreachable or timed-out polls before giving up on a job.
+/// Consecutive transient or rate-limited polls before giving up on a job.
 const MAX_POLL_FAILURES: u32 = 5;
 /// The longest one request of the exchange may take.
 const STEP: Duration = Duration::from_secs(60);
@@ -93,22 +93,26 @@ impl Server<'_> {
     fn upload(&self, edit: &Edit<'_>, deadline: Instant) -> Result<String> {
         let digest = format!("{:x}", Sha256::digest(fs::read(edit.source)?));
         let name = format!("soyeht-{}.png", &digest[..NAME_DIGEST]);
-        let request = self
-            .request(&["upload", "image"], &[])?
-            .form_file("image", edit.source, &name, "image/png")
-            .and_then(|request| request.form_text("overwrite", "true"))
-            .map_err(invalid)?;
-        let answer = exchange::send_json(request, self.key, Self::step(deadline)?)?;
+        let answer = retry_rate_limited(deadline, |_| {
+            let request = self
+                .request(&["upload", "image"], &[])?
+                .form_file("image", edit.source, &name, "image/png")
+                .and_then(|request| request.form_text("overwrite", "true"))
+                .map_err(invalid)?;
+            exchange::send_json(request, self.key, Self::step(deadline)?)
+        })?;
         text(&answer, "name").ok_or(Error::BadResponse("no name for the uploaded picture"))
     }
 
     fn queue(&self, graph: &Value, deadline: Instant) -> Result<String> {
         let body = json!({"prompt": graph, "client_id": CLIENT}).to_string();
-        let request = self
-            .request(&["prompt"], &[])?
-            .json_body(&body)
-            .map_err(invalid)?;
-        let answer = exchange::send_json(request, self.key, Self::step(deadline)?)?;
+        let answer = retry_rate_limited(deadline, |_| {
+            let request = self
+                .request(&["prompt"], &[])?
+                .json_body(&body)
+                .map_err(invalid)?;
+            exchange::send_json(request, self.key, Self::step(deadline)?)
+        })?;
         text(&answer, "prompt_id").ok_or(Error::BadResponse("no job id"))
     }
 
@@ -126,8 +130,10 @@ impl Server<'_> {
             ("subfolder", file[1].as_str()),
             ("type", file[2].as_str()),
         ];
-        let request = self.request(&["view"], &query)?;
-        exchange::send(request, self.key, Self::step(deadline)?)
+        retry_rate_limited(deadline, |_| {
+            let request = self.request(&["view"], &query)?;
+            exchange::send(request, self.key, Self::step(deadline)?)
+        })
     }
 }
 
@@ -171,11 +177,19 @@ fn wait_with(
                     }
                 }
             }
-            Err(error @ (Error::Unreachable | Error::TimedOut)) => {
+            Err(error @ (Error::Unreachable | Error::TimedOut | Error::CutOff)) => {
                 failures += 1;
                 if failures >= MAX_POLL_FAILURES {
                     return Err(error);
                 }
+            }
+            Err(Error::RateLimited(asked)) => {
+                failures += 1;
+                if failures >= MAX_POLL_FAILURES {
+                    return Err(Error::RateLimited(asked));
+                }
+                sleep_retry_after(asked, deadline)?;
+                continue;
             }
             Err(error) => return Err(error),
         }
@@ -203,17 +217,17 @@ mod tests {
     #[test]
     fn wait_retries_transient_poll_errors_and_gives_up_after_five_in_a_row() {
         let deadline = Instant::now() + Duration::from_secs(10);
-        // Four unreachable polls, a normal pending poll (resets streak), four timeouts, then done.
+        // Four transient polls, a pending poll (resets streak), four more, then done.
         let mut answers = VecDeque::from([
             Err(Error::Unreachable),
-            Err(Error::Unreachable),
-            Err(Error::Unreachable),
+            Err(Error::CutOff),
+            Err(Error::RateLimited(Some(Duration::ZERO))),
             Err(Error::Unreachable),
             Ok(json!({})),
             Err(Error::TimedOut),
+            Err(Error::CutOff),
             Err(Error::TimedOut),
-            Err(Error::TimedOut),
-            Err(Error::TimedOut),
+            Err(Error::RateLimited(Some(Duration::ZERO))),
             Ok(completed("j1", "9")),
         ]);
         let file = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
@@ -223,25 +237,22 @@ mod tests {
         assert_eq!(file, ["out.png", "", "output"]);
         assert!(answers.is_empty());
 
-        // Five unreachable polls in a row end with Unreachable without a sixth poll.
-        let mut calls = 0;
-        let err = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
-            calls += 1;
-            Err(Error::Unreachable)
-        })
-        .unwrap_err();
-        assert!(matches!(err, Error::Unreachable));
-        assert_eq!(calls, 5);
-
-        // Five timed-out polls in a row end with TimedOut.
-        let mut calls = 0;
-        let err = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
-            calls += 1;
-            Err(Error::TimedOut)
-        })
-        .unwrap_err();
-        assert!(matches!(err, Error::TimedOut));
-        assert_eq!(calls, 5);
+        // Five transient or rate-limited polls in a row end on the fifth poll.
+        for make in [
+            || Error::Unreachable,
+            || Error::TimedOut,
+            || Error::CutOff,
+            || Error::RateLimited(Some(Duration::ZERO)),
+        ] {
+            let mut calls = 0;
+            let err = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
+                calls += 1;
+                Err(make())
+            })
+            .unwrap_err();
+            assert_eq!(err.to_string(), make().to_string());
+            assert_eq!(calls, 5);
+        }
 
         // Any other error ends the wait on the first poll.
         let mut calls = 0;

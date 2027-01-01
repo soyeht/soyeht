@@ -51,7 +51,7 @@ fn send_limited(
         .map_err(|error| match error {
             SendError::Exit(Some(CURL_TIMED_OUT)) => Error::TimedOut,
             SendError::Exit(Some(CURL_PARTIAL_FILE | CURL_GOT_NOTHING | CURL_RECV_ERROR)) => {
-                Error::BadResponse("the answer was cut off")
+                Error::CutOff
             }
             SendError::Exit(Some(CURL_FILESIZE_EXCEEDED))
             | SendError::Run(soyeht_process::Error::OutputTooLarge { .. }) => {
@@ -172,10 +172,7 @@ mod tests {
             raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\nhi");
         let req = request(&cut, false).unwrap();
         let err = send_limited(req, None, timeout, 1000).unwrap_err();
-        assert!(
-            matches!(err, Error::BadResponse(msg) if msg.contains("cut")),
-            "{err}"
-        );
+        assert!(matches!(err, Error::CutOff), "{err}");
         let raw = raw_server(b"not http at all\r\n\r\n");
         let req = request(&raw, false).unwrap();
         let err = send_limited(req, None, timeout, 1000).unwrap_err();

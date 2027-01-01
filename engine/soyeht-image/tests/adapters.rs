@@ -268,6 +268,20 @@ fn a_provider_that_needs_sizes_in_steps_refuses_a_picture_that_is_not() {
         Err(Error::SourceSize { multiple: 48, .. })
     ));
     assert!(server.received().is_empty());
+
+    let mut sized = local_openai();
+    sized.size_multiple = 16;
+    let choice = chosen(sized, &server.url, Some("m"));
+    let secret = key(&job, &choice, "sk-test-key");
+    for (width, height) in [(0, 0), (soyeht_image::MAX_SIDE + 16, 64)] {
+        let mut req = job.edit();
+        (req.width, req.height) = (width, height);
+        assert!(matches!(
+            edit(&choice, Some(&secret), &req, TIMEOUT),
+            Err(Error::Picture(_))
+        ));
+    }
+    assert!(server.received().is_empty());
 }
 
 /// A ComfyUI server that finishes the job after `pending` empty answers.
@@ -356,6 +370,46 @@ fn a_comfyui_job_that_is_still_running_is_waited_for() {
         .filter(|r| r.path.starts_with("/history/"))
         .count();
     assert_eq!(polls, 2);
+}
+
+#[test]
+fn a_comfyui_rate_limit_on_poll_or_view_retries_without_requeueing() {
+    let job = Job::new();
+    let (polls, views) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let done = json!({"job-1": {
+        "status": {"status_str": "success", "completed": true},
+        "outputs": {"461": {"images": [{"filename": "out.png"}]}}
+    }})
+    .to_string();
+    let server = Server::start(
+        move |request| match request.path.split('?').next().unwrap() {
+            "/upload/image" => (200, br#"{"name":"stored.png"}"#.to_vec()),
+            "/prompt" => (200, br#"{"prompt_id":"job-1"}"#.to_vec()),
+            "/history/job-1" if polls.fetch_add(1, Ordering::SeqCst) == 0 => {
+                (429, br#"{"retry_after":0}"#.to_vec())
+            }
+            "/history/job-1" => (200, done.as_bytes().to_vec()),
+            "/view" if views.fetch_add(1, Ordering::SeqCst) == 0 => {
+                (429, br#"{"retry_after":0}"#.to_vec())
+            }
+            "/view" => (200, picture()),
+            _ => (404, b"{}".to_vec()),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        edit(&qwen(&server), None, &job.edit(), TIMEOUT).unwrap(),
+        picture()
+    );
+    let count = |prefix: &str| {
+        server
+            .received()
+            .iter()
+            .filter(|r| r.path.starts_with(prefix))
+            .count()
+    };
+    assert_eq!((count("/upload/image"), count("/prompt")), (1, 1));
+    assert_eq!((count("/history/"), count("/view")), (2, 2));
 }
 
 #[test]
