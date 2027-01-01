@@ -672,3 +672,15 @@ fn cli_usage_forwards_tz_to_the_terminal_environment() {
         "expected TZ in terminal env: {env:?}"
     );
 }
+
+#[test]
+fn weekly_only_cli_panel_finishes_without_timing_out() {
+    let weekly =
+        "Settings: Usage\nCurrent week (all models)\n██ 29% used\nResets Oct 7, 2:59pm (UTC)\n";
+    let host = refused(Platform::Linux, screens_ending_in(weekly));
+    let reading = refresh(&host, Trigger::Automatic, NOW).reading;
+    assert_eq!(reading.state, UsageState::Ok);
+    assert_eq!(reading.source, UsageSource::ClaudeCliUsage);
+    assert_eq!(reading.primary.as_ref().unwrap().used, 0.29);
+    assert!(reading.secondary.is_none());
+}

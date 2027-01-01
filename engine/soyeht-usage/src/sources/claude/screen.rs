@@ -42,16 +42,23 @@ fn waits_for_a_person(normalized_screen: &str) -> bool {
         .any(|marker| normalized_screen.contains(marker))
 }
 
-/// The panel has a session line with a percentage, or the screen shows an error or a signed-out
-/// session, so the driver can stop.
+/// The panel has a session or weekly line with a percentage, or the screen shows an error or a
+/// signed-out session, so the driver can stop.
 pub(crate) fn usage_ready(normalized_screen: &str) -> bool {
     if normalized_screen.contains("failedtoloadusagedata") {
         return true;
     }
-    match normalized_screen.find("currentsession") {
-        Some(at) => normalized_screen[at..].contains('%'),
-        None => signed_out(normalized_screen),
+    let has_percent = |heading| {
+        normalized_screen
+            .find(heading)
+            .is_some_and(|at| normalized_screen[at..].contains('%'))
+    };
+    if has_percent("currentsession") || has_percent("currentweek(allmodels)") {
+        return true;
     }
+    !normalized_screen.contains("currentsession")
+        && !normalized_screen.contains("currentweek(allmodels)")
+        && signed_out(normalized_screen)
 }
 
 pub(crate) fn signed_out(normalized_screen: &str) -> bool {
@@ -385,6 +392,12 @@ mod tests {
     fn readiness_needs_a_session_percentage() {
         assert!(!usage_ready(&normalized("Current session\nLoading usage…")));
         assert!(usage_ready(&normalized("Current session\n██ 3% used")));
+        assert!(!usage_ready(&normalized(
+            "Current week (all models)\nLoading usage…"
+        )));
+        assert!(usage_ready(&normalized(
+            "Current week (all models)\n██ 29% used"
+        )));
     }
 
     #[test]

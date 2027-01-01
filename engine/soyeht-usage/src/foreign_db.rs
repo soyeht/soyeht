@@ -244,9 +244,9 @@ fn read_opencode_usage(
         }
         let (tokens, cost): (i64, f64) = connection.query_row(
             "SELECT \
-               COALESCE(SUM(COALESCE(json_extract(data, '$.tokens.input'), 0) \
+               CAST(COALESCE(SUM(COALESCE(json_extract(data, '$.tokens.input'), 0) \
                  + COALESCE(json_extract(data, '$.tokens.output'), 0) \
-                 + COALESCE(json_extract(data, '$.tokens.reasoning'), 0)), 0), \
+                 + COALESCE(json_extract(data, '$.tokens.reasoning'), 0)), 0) AS INTEGER), \
                COALESCE(SUM(COALESCE(json_extract(data, '$.cost'), 0)), 0.0) \
              FROM message \
              WHERE session_id IN (SELECT id FROM session WHERE time_updated >= ?1) \
@@ -512,6 +512,25 @@ mod tests {
             Ok(LocalUsageRead::Totals(LocalUsage {
                 tokens: 230,
                 cost_usd: 1.0
+            }))
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn opencode_usage_accepts_float_token_counts() {
+        let data = r#"{"role":"assistant","providerID":"zai","cost":0.5,"#;
+        let data = format!(r#"{data}"tokens":{{"input":100.0,"output":10,"reasoning":5}}}}"#);
+        let row = message("m1", "s1", 2_000, &data);
+        let path = database(
+            "float-tokens.db",
+            &format!("{OPENCODE_SCHEMA} INSERT INTO session VALUES ('s1', 3000); {row}"),
+        );
+        assert_eq!(
+            opencode_usage(&path, 1_000, Some("zai")),
+            Ok(LocalUsageRead::Totals(LocalUsage {
+                tokens: 115,
+                cost_usd: 0.5
             }))
         );
         fs::remove_file(path).unwrap();
