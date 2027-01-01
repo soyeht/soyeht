@@ -235,8 +235,9 @@ impl Rows {
 
     fn height_of(&self, key: &str, fingerprint: u64) -> Option<Option<f32>> {
         let measure = self.measured.get(key)?;
-        (measure.fingerprint == fingerprint && (measure.width - self.width).abs() < SAME_WIDTH)
-            .then_some(measure.height)
+        // An entry that draws nothing takes no room at any width.
+        let holds = measure.height.is_none() || (measure.width - self.width).abs() < SAME_WIDTH;
+        (measure.fingerprint == fingerprint && holds).then_some(measure.height)
     }
 }
 
