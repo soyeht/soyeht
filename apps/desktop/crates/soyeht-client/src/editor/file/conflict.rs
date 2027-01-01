@@ -95,6 +95,12 @@ impl EditorFile {
         self.choice_offered = offered;
     }
 
+    /// Whether `doc` still shows a conflict that has ended: a new one has a newer version of the
+    /// disk.
+    pub(super) fn is_before_the_end(&self, doc: &FileDocument) -> bool {
+        doc.conflicted && !self.doc.conflicted && doc.disk_revision == self.doc.disk_revision
+    }
+
     /// Takes the engine's word on the file. A file that is no longer in conflict has no question
     /// left to ask and nothing to say about an earlier choice.
     ///
@@ -105,8 +111,7 @@ impl EditorFile {
         if !at_least(&doc.disk_revision, &self.doc.disk_revision) {
             doc.disk_revision.clone_from(&self.doc.disk_revision);
             doc.conflicted = self.doc.conflicted;
-        } else if doc.disk_revision == self.doc.disk_revision && !self.doc.conflicted {
-            // A new conflict has a newer version of the disk: this page is from before the end.
+        } else if self.is_before_the_end(&doc) {
             doc.conflicted = false;
         }
         self.doc = doc;
