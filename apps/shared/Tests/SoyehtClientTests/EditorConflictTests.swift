@@ -755,3 +755,29 @@ func aDiskChangeFromAnotherWindowReleasesConflictHaltedEdits(
     #expect(!engine.client.hasUnacknowledgedEdits("file-1"))
   }
 }
+
+@MainActor @Test func staleReadAndWriteRepliesDoNotOverwriteNewerConflictState() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  let stalePage = try engine.page(from: 0, count: 1)
+  try await engine.returnToAConflict()
+  try engine.client.applyEditorEvent(.fileConflict, conflict(diskRevision: "2"))
+  #expect(engine.client.editorWriteQueues["file-1"]?.halt == .conflict)
+
+  engine.client.acceptEditorRead(stalePage, requested: EditorViewportPaging.pageLines)
+  #expect(engine.view?.file.conflicted == true)
+  #expect(engine.view?.file.diskRevision == "2")
+  #expect(engine.view?.conflict != nil)
+  #expect(engine.client.editorWriteQueues["file-1"]?.halt == .conflict)
+
+  let conflictedDoc = engine.document
+  engine.client.applyFileChangedOnDisk(
+    FileChangedOnDiskEvent(
+      eventId: "settled", at: "2026-10-23T12:00:01Z", fileId: "file-1",
+      diskRevision: "2", changedLines: []))
+  #expect(conflictedDoc.predates(try #require(engine.view?.file)))
+  engine.client.upsertEditor(conflictedDoc)
+  #expect(engine.view?.file.conflicted == false)
+  #expect(engine.view?.conflict == nil)
+  engine.client.invalidateEditorRefresh("file-1")
+}

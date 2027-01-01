@@ -124,7 +124,6 @@ extension EngineClient {
       upsertEditor(event.file) {
         $0.lastSavedBy = event.by
         $0.changedLines = []
-        $0.conflict = nil
         $0.saveStatus.saved()
       }
       scheduleEditorReload(event.file.fileId)
@@ -727,9 +726,10 @@ extension EngineClient {
   }
 
   func upsertEditor(
-    _ file: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
+    _ told: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
   ) {
-    var view = editorFiles[file.fileId] ?? EditorFileView(file: file)
+    var view = editorFiles[told.fileId] ?? EditorFileView(file: told)
+    let file = told.keepingDisk(of: view.file)
     if view.diagnosticRevision != file.revision {
       view.diagnostics = []
       view.diagnosticRevision = nil

@@ -12,10 +12,20 @@ extension FileDocument {
     return shown
   }
 
-  /// Whether this document knows less of the disk than `held`. The engine only counts the disk
-  /// version up, and answers a mutation sent again after a reconnect as it answered it first.
+  /// Whether this document knows less of the disk than `held`, or repeats a conflict `held` has
+  /// already settled. The engine only counts the disk version up, and answers a mutation sent
+  /// again after a reconnect as it answered it first.
   func predates(_ held: FileDocument) -> Bool {
     revisionPredates(diskRevision, held.diskRevision)
+      || (conflicted && !held.conflicted && diskRevision == held.diskRevision)
+  }
+
+  /// This document, with what `held` knows of the disk when that is newer.
+  func keepingDisk(of held: FileDocument) -> FileDocument {
+    guard predates(held) else { return self }
+    var file = self
+    (file.diskRevision, file.conflicted) = (held.diskRevision, held.conflicted)
+    return file
   }
 }
 
