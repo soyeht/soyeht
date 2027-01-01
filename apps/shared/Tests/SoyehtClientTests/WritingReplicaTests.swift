@@ -299,6 +299,28 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
   #expect(afterFile.file.revision == "2")
   #expect(afterFile.sidecarRevision == "3")
   #expect(afterFile.fullWidth == false)
+
+  gate = nil
+  let conflictTask = Task {
+    try await client.setWritingPreferences(fileId: fileId, focusMode: false)
+  }
+  while gate == nil { await Task.yield() }
+
+  var conflicted = try #require(client.writingDocuments[fileId]?.document)
+  conflicted.file.diskRevision = "2"
+  conflicted.file.conflicted = true
+  client.writingDocuments[fileId]?.document = conflicted
+
+  var preConflict = conflicted
+  preConflict.file.diskRevision = "1"
+  preConflict.file.conflicted = false
+  preConflict.focusMode = false
+  gate?.resume(returning: try .encoded(WritingPreferencesResult(document: preConflict)))
+  _ = try await conflictTask.value
+
+  let afterConflict = try #require(client.writingDocuments[fileId]?.document)
+  #expect(afterConflict.file.diskRevision == "2")
+  #expect(afterConflict.file.conflicted == true)
 }
 
 #if os(macOS)

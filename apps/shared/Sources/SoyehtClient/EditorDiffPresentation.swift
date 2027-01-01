@@ -77,8 +77,8 @@ public struct EditorDiffPresentation: Sendable {
     for line in hunk.lines {
       if line.kind == .context {
         appendChange(
-          pending, hunkId: hunk.hunkId, index: &rowIndex, anchor: nextNewLine,
-          to: &rows, markers: &markers)
+          pending, hunkId: hunk.hunkId, index: &rowIndex,
+          anchor: changeAnchor(pending, fallback: nextNewLine), to: &rows, markers: &markers)
         pending = []
         rows.append(contextRow(line, hunkId: hunk.hunkId, index: rowIndex))
         rowIndex += 1
