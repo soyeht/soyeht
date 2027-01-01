@@ -415,6 +415,7 @@ fn session_opened(
             changes,
         )?;
         transcript::complete(store, &saved.pane.pane_id, state, changes)?;
+        super::subagents::disconnect_all(store, &saved.pane.pane_id, state, changes)?;
         changes.publish_replay = true;
         state.replay_role = None;
     }
