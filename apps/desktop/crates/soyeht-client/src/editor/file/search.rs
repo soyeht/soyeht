@@ -45,11 +45,6 @@ impl Search {
         self.going = None;
     }
 
-    /// Whether a search the person asked for has no answer yet.
-    pub(super) fn is_going(&self) -> bool {
-        self.going.is_some()
-    }
-
     /// There is no count, for `problem`; what was on its way takes the selection nowhere.
     fn fail(&mut self, problem: String) {
         self.pending = None;
@@ -138,7 +133,7 @@ impl EditorFile {
     /// Whether what came for the request `seq` is about the text and the words asked now. What was
     /// typed since is searched once the engine has it.
     fn is_the_search(&self, seq: u64) -> bool {
-        seq == self.search.seq && !self.has_unsent()
+        self.search.pending == Some(seq) && !self.has_unsent()
     }
 
     /// What the search found. The match of a search the person asked for is selected, and when the

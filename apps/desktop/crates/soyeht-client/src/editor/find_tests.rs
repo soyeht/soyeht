@@ -229,6 +229,16 @@ fn a_search_on_its_way_when_the_connection_ends_says_so_and_goes_nowhere() {
     state.editors.connection_lost();
     let gone = Error::Disconnected.to_string();
     assert_eq!(bar(&state), (None, Some(gone.as_str())));
+    // A late answer or failure for that request while offline does not replace the disconnect.
+    found(&mut state, &first, 0, 4);
+    assert_eq!(bar(&state), (None, Some(gone.as_str())));
+    assert_eq!(caret(&state), at(0));
+    fails(
+        &mut state,
+        &first,
+        &Error::Timeout(soyeht_protocol::method::FILE_FIND.into()),
+    );
+    assert_eq!(bar(&state), (None, Some(gone.as_str())));
     reconnect(&mut state);
     assert_eq!(bar(&state), (None, None));
     let again = state.apply(read("main", "e1", 1, 0, &["one two three two"], 1));
@@ -237,6 +247,17 @@ fn a_search_on_its_way_when_the_connection_ends_says_so_and_goes_nowhere() {
     // Nothing moved, and it is counted.
     assert_eq!(caret(&state), at(0));
     assert_eq!(bar(&state), (Some((0, 2)), None));
+}
+
+#[test]
+fn a_recount_on_its_way_when_the_connection_ends_says_so() {
+    let mut state = counted();
+    type_text(&mut state, "x");
+    let again = taken(&mut state, 2);
+    state.editors.connection_lost();
+    found(&mut state, &again, 0, 5);
+    let gone = Error::Disconnected.to_string();
+    assert_eq!(bar(&state), (None, Some(gone.as_str())));
 }
 
 #[test]
