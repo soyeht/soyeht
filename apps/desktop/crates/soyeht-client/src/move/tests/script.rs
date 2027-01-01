@@ -411,9 +411,16 @@ impl Engine {
             .unwrap()
             .to_owned();
         let mut held = locked(&self.state);
-        // A move the engine cancelled, or never held, is gone.
-        if matches!(held.state, None | Some(MoveState::Cancelled)) {
+        // A move the engine cancelled, finished, or never held, is gone; one past receiving
+        // rejects late parts as invalid.
+        if matches!(
+            held.state,
+            None | Some(MoveState::Cancelled | MoveState::Started)
+        ) {
             return Err(remote(ErrorKind::NotFound, None, self.end));
+        }
+        if !matches!(held.state, Some(MoveState::Receiving | MoveState::Received)) {
+            return Err(remote(ErrorKind::InvalidParams, None, self.end));
         }
         let manifest = held.manifest.clone().unwrap();
         let expected = &manifest

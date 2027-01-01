@@ -245,7 +245,7 @@ impl Call<'_, '_> {
             Ok(open) => open,
             Err(outcome) => return outcome,
         };
-        let next = match (state_of(&source), state_of(&target)) {
+        let next = match (state_of(&source), target) {
             (Some(MoveState::Committed), _) => self.bring_back(&run, cancelled(), true),
             (Some(MoveState::Committing), _) => self.bring_back(&run, cancelled(), false),
             (Some(state), target) if !is_final(&state) => {
@@ -257,9 +257,12 @@ impl Call<'_, '_> {
                 let outcome = cancelled();
                 self.release(&run, undo, outcome)
             }
-            (_, Some(state)) if !is_final(&state) => {
+            (_, Some(target)) if !is_final(&target.state) => {
                 let outcome = cancelled();
                 self.release_target(&run, outcome)
+            }
+            (_, Some(target)) if target.state == MoveState::Started => {
+                return Outcome::Moved(Box::new(started_arrival(&run.arrival, Seen::from(target))));
             }
             _ => Next::End(cancelled()),
         };
