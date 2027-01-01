@@ -74,7 +74,12 @@ public final class AgentPromptDrafts {
   @ObservationIgnored private var left: Set<String> = []
   @ObservationIgnored private var carets: [String: AgentComposerCaret] = [:]
 
-  init() {}
+  /// How long a write that failed, as on a full disk, waits before it is tried again.
+  @ObservationIgnored private let retryDelay: Duration
+
+  init(retryDelay: Duration = .seconds(30)) {
+    self.retryDelay = retryDelay
+  }
 
   /// Reads kept drafts from `directory` and writes later changes there without creating it.
   public func keep(in directory: URL) {
@@ -128,6 +133,7 @@ public final class AgentPromptDrafts {
         writeFailureLogged = true
         ClientDiagnostics.failed("composer_drafts_not_saved", kind: error)
       }
+      scheduleSave(after: retryDelay)
     }
   }
 
@@ -375,9 +381,13 @@ public final class AgentPromptDrafts {
   private func noteChanged() {
     guard fileURL != nil, unreadableFile != .untouched else { return }
     dirty = true
+    scheduleSave(after: Self.saveDelay)
+  }
+
+  private func scheduleSave(after delay: Duration) {
     saveTask?.cancel()
     saveTask = Task { [weak self] in
-      do { try await Task.sleep(for: Self.saveDelay) } catch { return }
+      do { try await Task.sleep(for: delay) } catch { return }
       self?.flush()
     }
   }

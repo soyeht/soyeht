@@ -37,6 +37,7 @@ extension EngineClient {
   public func setProjectTrust(workspaceId: String, to choice: ProjectTrustChoice) async -> Bool {
     let folder = workspaceFolder(workspaceId)
     let since = projectTrust.version
+    let priorTrust = projectTrust.trust(for: workspaceId)
     do {
       let result = try await mutation(
         .projectTrustSet,
@@ -50,9 +51,13 @@ extension EngineClient {
       projectTrust.putOff(workspaceId)
       return false
     } catch {
+      // The folder has an answer that came meanwhile: this one's, or one of another device.
+      if projectTrust.version != since, projectTrust.lastTrust(for: workspaceId) != priorTrust {
+        return false
+      }
       projectTrust.notRecorded(
         ProjectTrustPresentation.notice(
-          workspaceId: workspaceId, trust: projectTrust.trust(for: workspaceId), error: error),
+          workspaceId: workspaceId, trust: priorTrust, error: error),
         folder: folder)
       return false
     }
