@@ -61,7 +61,6 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       let scrollView = UIScrollView()
       outerScrollView = scrollView
       scrollView.delegate = self
-      scrollView.backgroundColor = UIColor(PhonePalette.face)
       scrollView.bouncesZoom = true
       scrollView.decelerationRate = .normal
       scrollView.keyboardDismissMode = .interactive
@@ -71,14 +70,11 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       scrollView.accessibilityIdentifier =
         "phone-writing-screenplay-\(parent.identity.paneId)"
 
-      pageView.backgroundColor = UIColor(PhonePalette.face)
       pageView.layer.cornerRadius = 12
-      pageView.layer.borderColor = UIColor(PhonePalette.secondary).withAlphaComponent(0.16).cgColor
       pageView.layer.borderWidth = 1 / UIScreen.main.scale
 
       textView.delegate = self
       listen()
-      textView.backgroundColor = UIColor(PhonePalette.face)
       textView.isEditable = true
       textView.isSelectable = true
       textView.alwaysBounceVertical = true
@@ -117,8 +113,17 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       pageView.addSubview(textView)
       scrollView.addSubview(pageView)
       scrollView.addSubview(elementButton)
+      applySurfaceColors(to: scrollView)
       update(scrollView)
       return scrollView
+    }
+
+    private func applySurfaceColors(to scrollView: UIScrollView) {
+      let face = UIColor(PhonePalette.face)
+      scrollView.backgroundColor = face
+      pageView.backgroundColor = face
+      pageView.layer.borderColor = UIColor(PhonePalette.secondary).withAlphaComponent(0.16).cgColor
+      textView.backgroundColor = face
     }
 
     func redraw() { if let outerScrollView { update(outerScrollView) } }
@@ -151,6 +156,9 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
         String(describing: SoyehtThemeStore.shared.activeTheme),
         String(parent.writing.document.focusMode),
       ].joined(separator: ":")
+      if style != renderedStyle {
+        applySurfaceColors(to: scrollView)
+      }
       let focusLineChanged = parent.writing.document.focusMode && renderedActiveLine != caretLine
       if let taken {
         renderedStyle = style
