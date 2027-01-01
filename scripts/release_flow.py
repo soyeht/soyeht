@@ -236,7 +236,7 @@ def linux_host(options, environment, architecture):
     return host
 
 
-def build_linux(runner, host, version, sha, destination, environment, architecture):
+def build_linux(runner, host, version, sha, destination, environment, architecture, dry_run=False):
     """Push the commit to `host` and build there; `host` comes from `linux_host`, which has checked
     that it is a name (before anything is built)."""
     push = ["git", "push"]
@@ -248,6 +248,9 @@ def build_linux(runner, host, version, sha, destination, environment, architectu
     # passed the merge gate, and the pre-push hook would run the whole quality scan again for each host.
     runner.must([*push, "--no-verify", f"{host}:{MIRROR}", f"{sha}:refs/heads/release-{version}-{sha[:12]}"])
     runner.must(["ssh", "-o", "BatchMode=yes", host, "bash", "-l", "-s"], stdin=linux_script(version, sha, architecture))
+    # `scp` copies several files only into a folder that exists, and the first build has none.
+    if not dry_run:
+        destination.mkdir(parents=True, exist_ok=True)
     runner.must(["scp", "-o", "BatchMode=yes", f"{host}:{TREES}/{sha}/dist/soyeht-{version}-linux-{architecture}.*", str(destination) + "/"])
 
 
@@ -340,7 +343,7 @@ def build(options, runner=None, probe=probe, environment=os.environ):
         runner.must(command if options.allow_unsigned else [*command, "--release"])
         built()
     for architecture, host in hosts.items():
-        build_linux(runner, host, version, sha, options.dist, environment, architecture)
+        build_linux(runner, host, version, sha, options.dist, environment, architecture, options.dry_run)
         built()
     if "windows" in chosen:
         print(windows_instructions(version, sha))
@@ -483,6 +486,8 @@ def collect(options, environment=os.environ, fetch=fetch_text, tool=release_chec
         (folder / asset).write_text(text)
         assets.append(asset)
     else:
+        # `publish` uploads the manifest it finds: one of an earlier run is not of these packages.
+        (folder / asset).unlink(missing_ok=True)
         print("collect: no update signing key: this pre-release has no update manifest")
     release_checks.write_checksums(folder, assets)
     print(f"collect: {len(assets)} files in {folder}, with {release_checks.CHECKSUMS} and {release_checks.NOTES}")

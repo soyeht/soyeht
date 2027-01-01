@@ -83,18 +83,24 @@ inside() {
         --chdir / "$@"
 }
 
-if [[ ! -f "$rootfs/etc/os-release" ]]; then
+# Written last: a userland whose installation was interrupted is made again from the start.
+ready="$rootfs/.soyeht-ready"
+if [[ ! -f "$ready" ]]; then
     curl -fsSL "${curl_options[@]}" -o "$base/$arch/$tarball" "$release_url/$tarball"
     curl -fsSL "${curl_options[@]}" -o "$base/$arch/SHA256SUMS" "$release_url/SHA256SUMS"
     (cd "$base/$arch" && grep " \*\?$tarball\$" SHA256SUMS | sha256sum -c -)
+    rm -rf "${rootfs:?}"
     mkdir -p "$rootfs"
     tar -xzf "$base/$arch/$tarball" -C "$rootfs"
     mkdir -p "$rootfs/root"
-    # apt drops to a user the namespace does not have; one root is all it maps.
+    # apt drops to a user the namespace does not have; one root is all it maps. Its own status is
+    # not asked: some packages are configured only by the `dpkg` after it, and the last line
+    # says whether all of them are there and none is half installed.
     inside /bin/sh -c "echo 'APT::Sandbox::User \"root\";' > /etc/apt/apt.conf.d/99sandbox
         apt-get update -qq
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $packages
-        dpkg --configure -a"
+        dpkg --configure -a && dpkg -s $packages >/dev/null && test -z \"\$(dpkg --audit)\""
+    touch "$ready"
 fi
 
 mkdir -p "$rootfs/cache"
