@@ -20,11 +20,7 @@ use soyeht_cli::{Client, Error, Result};
 use soyeht_protocol::{
     data_directory::resolve, handshake::PANE_BINDING_ENV, profile::SELECTION_ENV,
 };
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 /// What a command prints: the JSON every command answers with, or a text meant to be read or
 /// pasted as it is.
@@ -139,6 +135,13 @@ fn run(hook: &mut bool) -> Result<Output> {
         Some("diagnostics") => {
             return diagnostics_commands::execute(profile, directory, &args[1..]).map(Output::Text);
         }
+        Some("__session-hook") => {
+            let binding = std::env::var(PANE_BINDING_ENV).unwrap_or_default();
+            if binding.is_empty() {
+                return Err(Error::MissingPaneBinding);
+            }
+            return session_hook::execute(&directory, &binding, &args[1..]).map(Output::Json);
+        }
         _ => {}
     }
     if !args.first().is_some_and(|arg| commands::is_command(arg)) {
@@ -155,19 +158,11 @@ fn run(hook: &mut bool) -> Result<Output> {
     } else if bound {
         let binding = std::env::var("SOYEHT_MCP_BINDING").map_err(|_| Error::MissingBinding)?;
         Client::connect_bound(&directory, &binding)
-    } else if args
-        .first()
-        .is_some_and(|arg| arg == "message" || arg == "__session-hook")
-    {
-        let status_cmd = args.len() >= 2 && args[0] == "message" && args[1] == "status";
+    } else if args.first().is_some_and(|arg| arg == "message") {
+        let status_cmd = args.len() >= 2 && args[1] == "status";
         match std::env::var(PANE_BINDING_ENV) {
             Ok(binding) if !binding.is_empty() => {
-                let connected = if args.first().is_some_and(|arg| arg == "__session-hook") {
-                    Client::connect_session_hook(&directory, &binding)
-                } else {
-                    Client::connect_bound(&directory, &binding)
-                };
-                connected.map_err(Error::for_pane_binding)
+                Client::connect_bound(&directory, &binding).map_err(Error::for_pane_binding)
             }
             _ if status_cmd => Client::connect(&directory),
             _ => return Err(Error::MissingPaneBinding),
@@ -182,24 +177,6 @@ fn run(hook: &mut bool) -> Result<Output> {
     })?;
     let report = commands::execute(&mut client, &args)?;
     Ok(answered(&args, report))
-}
-
-/// Writes `line` and a newline to standard output without `println!`. A closed pipe returns
-/// `Ok(false)`, and the command ends quietly with its own status; any other write error is returned.
-pub(crate) fn write_line(line: &str) -> io::Result<bool> {
-    write_line_to(io::stdout().lock(), line)
-}
-
-fn write_line_to(mut writer: impl Write, line: &str) -> io::Result<bool> {
-    let result = writer
-        .write_all(line.as_bytes())
-        .and_then(|()| writer.write_all(b"\n"))
-        .and_then(|()| writer.flush());
-    match result {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
-        Err(error) => Err(error),
-    }
 }
 
 fn fail(error: &Error) -> ! {
@@ -225,7 +202,7 @@ fn main() {
         std::process::exit(0);
     }
     match outcome {
-        Ok((output, status)) => match write_line(&output) {
+        Ok((output, status)) => match soyeht_cli::write_line(&output) {
             Ok(_) if status != 0 => std::process::exit(status),
             Ok(_) => {}
             Err(error) if hook => session_hook::ended_quietly(&Error::from(error)),
@@ -234,7 +211,7 @@ fn main() {
         Err(error) if hook => {
             session_hook::ended_quietly(&error);
             // ignored: a hook always exits 0 even if stdout is closed or unwritable
-            let _ = write_line("{}");
+            let _ = soyeht_cli::write_line("{}");
         }
         Err(error) => fail(&error),
     }
@@ -243,28 +220,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct FailingWriter(io::ErrorKind);
-
-    impl Write for FailingWriter {
-        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-            Err(io::Error::from(self.0))
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn hook_and_cli_write_line_ignores_broken_pipe_and_reports_other_errors() {
-        let mut out = Vec::new();
-        assert!(write_line_to(&mut out, "ok").unwrap());
-        assert_eq!(out, b"ok\n");
-        assert!(!write_line_to(FailingWriter(io::ErrorKind::BrokenPipe), "ok").unwrap());
-        let error =
-            write_line_to(FailingWriter(io::ErrorKind::PermissionDenied), "ok").unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-    }
 
     #[test]
     fn only_a_revocation_ends_as_incomplete() {

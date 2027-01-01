@@ -16,9 +16,9 @@ use soyeht_protocol::{
     snapshot::SnapshotAssembler,
 };
 use std::{
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct Client {
@@ -44,6 +44,9 @@ const COMMAND: Patience = Patience {
 
 /// More than the engine gives the read of who asks (5 s) and that of the terminals (20 s).
 const MESSAGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Engine budgets for harness preparation and git worktree/review operations.
+const HARNESS_TIMEOUT: Duration = Duration::from_secs(30);
+const WORKTREE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// A hook the harness waits for, before every tool call among others, says what it has to once
 /// and gives up: the next hook of a dialog or a turn tells the engine again.
@@ -69,14 +72,24 @@ impl Client {
         Self::connect_as(directory, Some(binding), "soyeht-cli", COMMAND)
     }
 
-    /// [`Client::connect_bound`] for `__session-hook`.
-    pub fn connect_session_hook(directory: &Path, binding: &str) -> Result<Self> {
-        Self::connect_as(directory, Some(binding), "soyeht-cli", SESSION_HOOK)
-    }
-
-    /// From here on the requests of a session hook are tried again once.
-    pub fn retry_the_bind(&mut self) {
-        self.patience = SESSION_BIND;
+    /// [`Client::connect_bound`] for `__session-hook`. A session bind retries once within
+    /// `HOOK_DEADLINE` so an engine that is restarting is not missed.
+    pub fn connect_session_hook(directory: &Path, binding: &str, bind: bool) -> Result<Self> {
+        if !bind {
+            return Self::connect_as(directory, Some(binding), "soyeht-cli", SESSION_HOOK);
+        }
+        let deadline = Instant::now() + handshake::HOOK_DEADLINE;
+        match Self::connect_as(directory, Some(binding), "soyeht-cli", SESSION_BIND) {
+            Err(error) if retryable(&error) => {
+                let pause = Duration::from_millis(500);
+                if deadline.saturating_duration_since(Instant::now()) <= pause {
+                    return Err(error);
+                }
+                std::thread::sleep(pause);
+                Self::connect_as(directory, Some(binding), "soyeht-cli", SESSION_BIND)
+            }
+            other => other,
+        }
     }
 
     pub fn connect_hook(directory: &Path) -> Result<Self> {
@@ -114,12 +127,17 @@ impl Client {
         read_json(&mut self.socket)?.ok_or(Error::UnexpectedFrame)
     }
 
-    fn reply_timeout(&self, method: &str) -> Duration {
-        if method == method::AGENT_MESSAGE {
-            MESSAGE_TIMEOUT
-        } else {
-            self.patience.io
+    fn read_before(&mut self, deadline: Instant) -> Result<Value> {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error::Io(io::Error::from(io::ErrorKind::TimedOut)));
         }
+        self.socket.set_read_timeout(Some(left))?;
+        self.read()
+    }
+
+    fn reply_timeout(&self, method: &str) -> Duration {
+        long_reply_timeout(method).unwrap_or(self.patience.io)
     }
 
     fn begin(&mut self, method: &str, params: Value) -> Result<u64> {
@@ -174,11 +192,10 @@ impl Client {
     }
 
     fn request_once<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> Result<T> {
-        self.socket
-            .set_read_timeout(Some(self.reply_timeout(method)))?;
+        let deadline = Instant::now() + self.reply_timeout(method);
         let id = self.begin(method, params)?;
         loop {
-            let response = self.read()?;
+            let response = self.read_before(deadline)?;
             if response["id"] == id {
                 return result(response);
             }
@@ -190,11 +207,11 @@ impl Client {
     }
 
     fn snapshot_once(&mut self) -> Result<Snapshot> {
-        self.socket.set_read_timeout(Some(self.patience.io))?;
+        let deadline = Instant::now() + self.patience.io;
         let id = self.begin(method::STATE_SNAPSHOT, json!({}))?;
         let mut assembler = SnapshotAssembler::default();
         loop {
-            let response = self.read()?;
+            let response = self.read_before(deadline)?;
             if response["id"] == id {
                 return Ok(assembler.finish(result(response)?)?);
             }
@@ -207,14 +224,47 @@ impl Client {
     }
 }
 
-/// Whether `method` is sent again after `error`. A message that had no answer in `MESSAGE_TIMEOUT`
-/// is not: each new wait would be as long.
+/// Reply timeout for engine requests whose own budget exceeds `COMMAND.io`.
+fn long_reply_timeout(method: &str) -> Option<Duration> {
+    match method {
+        method::AGENT_MESSAGE => Some(MESSAGE_TIMEOUT),
+        method::PANE_CREATE => Some(HARNESS_TIMEOUT + COMMAND.io),
+        method::TASK_CREATE | method::TASK_DISPATCH | method::TASK_REQUEST_REVIEW => {
+            Some(HARNESS_TIMEOUT + WORKTREE_TIMEOUT + COMMAND.io)
+        }
+        _ => None,
+    }
+}
+
+/// Writes `line` and a newline to standard output without `println!`. A closed pipe returns
+/// `Ok(false)`, and the command ends quietly with its own status; any other write error is
+/// returned.
+pub fn write_line(line: &str) -> io::Result<bool> {
+    write_line_to(io::stdout().lock(), line)
+}
+
+fn write_line_to(mut writer: impl Write, line: &str) -> io::Result<bool> {
+    let result = writer
+        .write_all(line.as_bytes())
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush());
+    match result {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `method` is sent again after `error`. Long-budget requests that timed out are not
+/// retried: each new wait would be as long and the engine may already be finishing the first.
 fn may_ask_again(method: &str, error: &Error) -> bool {
     let timed_out = matches!(
         error.io_kind(),
         Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
     );
-    method != method::HELLO && !(method == method::AGENT_MESSAGE && timed_out) && retryable(error)
+    method != method::HELLO
+        && !(long_reply_timeout(method).is_some() && timed_out)
+        && retryable(error)
 }
 
 fn retryable(error: &Error) -> bool {
@@ -286,14 +336,103 @@ mod tests {
         stream
     }
 
+    struct FailingWriter(io::ErrorKind);
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(self.0))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn hook_and_cli_write_line_ignores_broken_pipe_and_reports_other_errors() {
+        let mut out = Vec::new();
+        assert!(write_line_to(&mut out, "ok").unwrap());
+        assert_eq!(out, b"ok\n");
+        assert!(!write_line_to(FailingWriter(io::ErrorKind::BrokenPipe), "ok").unwrap());
+        let error =
+            write_line_to(FailingWriter(io::ErrorKind::PermissionDenied), "ok").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
     #[test]
     fn a_message_without_an_answer_in_its_time_is_not_sent_again() {
         let slow = Error::Io(io::Error::from(io::ErrorKind::TimedOut));
-        assert!(!may_ask_again(method::AGENT_MESSAGE, &slow));
-        assert!(may_ask_again(method::PANE_CLOSE, &slow));
         let closed = Error::UnexpectedFrame;
-        assert!(may_ask_again(method::AGENT_MESSAGE, &closed));
+        for long in [
+            method::AGENT_MESSAGE,
+            method::PANE_CREATE,
+            method::TASK_CREATE,
+            method::TASK_DISPATCH,
+            method::TASK_REQUEST_REVIEW,
+        ] {
+            assert!(!may_ask_again(long, &slow), "{long}");
+            assert!(may_ask_again(long, &closed), "{long}");
+        }
+        assert!(may_ask_again(method::PANE_CLOSE, &slow));
         assert!(!may_ask_again(method::HELLO, &closed));
+        assert_eq!(
+            long_reply_timeout(method::PANE_CREATE),
+            Some(Duration::from_secs(40))
+        );
+        for task in [
+            method::TASK_CREATE,
+            method::TASK_DISPATCH,
+            method::TASK_REQUEST_REVIEW,
+        ] {
+            assert_eq!(long_reply_timeout(task), Some(Duration::from_secs(340)));
+        }
+    }
+
+    #[test]
+    fn events_do_not_lengthen_cli_request_or_snapshot_deadline() {
+        let dir = scratch_dir("cli-events");
+        let listener = Listener::bind(&dir.join(ENGINE_SOCKET)).unwrap();
+        let server = thread::spawn(move || {
+            let event = json!({"jsonrpc":"2.0","method":"pane.updated","params":{}});
+            for _ in 0..2 {
+                let mut stream = accept(&listener);
+                let req: Value = read_json(&mut stream).unwrap().unwrap();
+                for _ in 0..40 {
+                    if write_json(&mut stream, &event).is_err() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                // ignored: the client closes after its deadline
+                let _ = write_json(
+                    &mut stream,
+                    &json!({"jsonrpc":"2.0","id":req["id"],"result":{}}),
+                );
+            }
+        });
+
+        let short_client = || {
+            let mut client = Client::connect(&dir).unwrap();
+            client.patience = Patience {
+                io: Duration::from_millis(150),
+                attempts: 1,
+            };
+            client
+        };
+        let is_timeout = |err: Error| {
+            matches!(
+                err.io_kind(),
+                Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+            )
+        };
+        let err = short_client()
+            .request::<Value>(method::ENGINE_STATUS, json!({}))
+            .unwrap_err();
+        assert!(is_timeout(err));
+        let err = short_client().snapshot().unwrap_err();
+        assert!(is_timeout(err));
+
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

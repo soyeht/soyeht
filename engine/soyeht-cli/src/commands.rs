@@ -9,9 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     args::{Flags, invalid, rpc},
-    device_commands, editor_commands,
-    session_hook::session_hook,
-    task_commands,
+    device_commands, editor_commands, task_commands,
 };
 
 pub const USAGE: &str = "soyeht [--profile dev|prod] [--data-dir PATH] [--bound] COMMAND | soyeht --version | soyeht --help\n\
@@ -131,7 +129,6 @@ pub fn is_command(name: &str) -> bool {
         name,
         "status"
             | "__experiment-hook"
-            | "__session-hook"
             | "pane"
             | "harness"
             | "model"
@@ -158,8 +155,6 @@ pub fn execute(client: &mut Client, args: &[String]) -> Result<Value> {
     match args.as_slice() {
         ["status"] => rpc::<EngineStatusResult>(client, method::ENGINE_STATUS, json!({})),
         ["__experiment-hook", capability] => experiment_hook(client, capability),
-        ["__session-hook", harness] => session_hook(client, harness, None),
-        ["__session-hook", harness, payload] => session_hook(client, harness, Some(payload)),
         ["pane", "list"] => Ok(json!({"items":client.snapshot()?.take(&SnapshotSection::Panes)})),
         ["pane", "create", rest @ ..] => create(client, rest, &key),
         ["pane", "close", id] => rpc::<PaneCloseResult>(
