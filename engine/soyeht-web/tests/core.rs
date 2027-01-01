@@ -27,6 +27,22 @@ fn urls_normalize_bare_hosts_and_keep_only_http_schemes() {
         ("localhost:3000/", "http://localhost:3000/"),
         ("example.com:8080/docs", "https://example.com:8080/docs"),
         ("devbox:3000/app", "https://devbox:3000/app"),
+        (
+            "web.archive.org/web/https://example.com",
+            "https://web.archive.org/web/https://example.com",
+        ),
+        (
+            "example.com/login?next=https://example.com/app",
+            "https://example.com/login?next=https://example.com/app",
+        ),
+        (
+            "example.com/page#https://example.com",
+            "https://example.com/page#https://example.com",
+        ),
+        (
+            "localhost:5173/redirect?to=https://example.com",
+            "http://localhost:5173/redirect?to=https://example.com",
+        ),
     ] {
         assert_eq!(NormalizedUrl::parse(input).unwrap().as_str(), expected);
     }

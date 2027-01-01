@@ -17,7 +17,7 @@ impl NormalizedUrl {
         if input.chars().any(char::is_control) || input.chars().any(char::is_whitespace) {
             return Err(Error::InvalidUrl);
         }
-        let parsed = if input.contains("://") || has_non_port_scheme(input) {
+        let parsed = if has_scheme_separator(input) || has_non_port_scheme(input) {
             Url::parse(input).map_err(|_| Error::InvalidUrl)?
         } else {
             parse_bare(input)?
@@ -34,18 +34,28 @@ impl NormalizedUrl {
     }
 }
 
+fn is_valid_scheme(prefix: &str) -> bool {
+    let mut chars = prefix.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && chars.all(|value| value.is_ascii_alphanumeric() || matches!(value, '+' | '-' | '.'))
+}
+
+/// A `://` further on belongs to the path or the query of an address with no scheme.
+fn has_scheme_separator(input: &str) -> bool {
+    input
+        .split_once("://")
+        .is_some_and(|(prefix, _)| is_valid_scheme(prefix))
+}
+
 fn has_non_port_scheme(input: &str) -> bool {
     let Some((prefix, suffix)) = input.split_once(':') else {
         return false;
     };
-    let mut chars = prefix.chars();
-    let valid_scheme = chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && chars.all(|value| value.is_ascii_alphanumeric() || matches!(value, '+' | '-' | '.'));
     let port = suffix.split(['/', '?', '#']).next().unwrap_or_default();
     let has_port = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
-    valid_scheme && !has_port
+    is_valid_scheme(prefix) && !has_port
 }
 
 fn parse_bare(input: &str) -> Result<Url> {
