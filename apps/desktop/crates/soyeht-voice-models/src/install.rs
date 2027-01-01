@@ -139,8 +139,11 @@ impl VoiceModelStore {
         if cancelled() {
             return Ok(());
         }
-        let _lock =
-            InstallLock::acquire(&self.root, model.directory).map_err(|_| InstallError::Write)?;
+        let Some(_lock) = InstallLock::acquire(&self.root, model.directory, cancelled)
+            .map_err(|_| InstallError::Write)?
+        else {
+            return Ok(());
+        };
         report(0.0);
         let total: u64 = model.files.iter().map(|file| file.size).sum();
         let mut done = 0;
@@ -151,6 +154,9 @@ impl VoiceModelStore {
             let path = self.file_path(model, index);
             if !has_pinned_file(&path, file) {
                 write(&path, &download_file(fetch, file)?)?;
+            }
+            if cancelled() {
+                return Ok(());
             }
             done += file.size;
             report(done as f64 / total.max(1) as f64);
@@ -166,7 +172,7 @@ impl VoiceModelStore {
 
     /// Takes the model off the disk.
     pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
-        let _lock = InstallLock::acquire(&self.root, model.directory)?;
+        let _lock = InstallLock::acquire(&self.root, model.directory, &|| false)?;
         remove_folder(&self.root.join(model.directory))
     }
 }
@@ -179,7 +185,11 @@ struct InstallLock {
 }
 
 impl InstallLock {
-    fn acquire(root: &std::path::Path, directory: &str) -> std::io::Result<Self> {
+    fn acquire(
+        root: &std::path::Path,
+        directory: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::io::Result<Option<Self>> {
         std::fs::create_dir_all(root)?;
         let file = OpenOptions::new()
             .write(true)
@@ -188,8 +198,9 @@ impl InstallLock {
             .open(root.join(format!("{directory}.lock")))?;
         loop {
             match try_lock_file(&file)? {
-                FileLock::Taken => return Ok(Self { _file: Some(file) }),
-                FileLock::Unsupported => return Ok(Self { _file: None }),
+                FileLock::Taken => return Ok(Some(Self { _file: Some(file) })),
+                FileLock::Unsupported => return Ok(Some(Self { _file: None })),
+                FileLock::Held if cancelled() => return Ok(None),
                 FileLock::Held => std::thread::sleep(LOCK_RETRY),
             }
         }
@@ -458,18 +469,30 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"abc");
     }
 
+    fn spawn_paused_install(
+        root: &std::path::Path,
+        target: PinnedModel,
+        pause_on: usize,
+    ) -> (
+        std::sync::Arc<PausingFetch>,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<Result<(), InstallError>>,
+    ) {
+        let (fetch, started_rx, release_tx) = PausingFetch::on(pause_on);
+        let (root_a, fetch_a) = (root.to_path_buf(), std::sync::Arc::clone(&fetch));
+        let handle = std::thread::spawn(move || {
+            VoiceModelStore::new(root_a).install_from(fetch_a.as_ref(), &target, &mut |_| {})
+        });
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        (fetch, release_tx, handle)
+    }
+
     #[test]
     fn two_concurrent_installs_of_one_model_fetch_it_once() {
         use std::sync::{Arc, atomic::Ordering};
 
         let root = scratch("concurrent");
-        let (fetch, started_rx, release_tx) = PausingFetch::on(0);
-
-        let (root_a, fetch_a) = (root.clone(), Arc::clone(&fetch));
-        let first = std::thread::spawn(move || {
-            VoiceModelStore::new(root_a).install_from(fetch_a.as_ref(), &model(), &mut |_| {})
-        });
-        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (fetch, release_tx, first) = spawn_paused_install(&root, model(), 0);
 
         let (root_b, fetch_b) = (root.clone(), Arc::clone(&fetch));
         let second = std::thread::spawn(move || {
@@ -486,15 +509,10 @@ mod tests {
 
     #[test]
     fn removing_during_a_multi_file_install_waits_and_leaves_no_partial_model() {
-        use std::sync::{Arc, mpsc};
+        use std::sync::mpsc;
 
         let root = scratch("concurrent-remove");
-        let (fetch, started_rx, release_tx) = PausingFetch::on(1);
-        let (root_a, fetch_a) = (root.clone(), Arc::clone(&fetch));
-        let install = std::thread::spawn(move || {
-            VoiceModelStore::new(root_a).install_from(fetch_a.as_ref(), &pair(), &mut |_| {})
-        });
-        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (_fetch, release_tx, install) = spawn_paused_install(&root, pair(), 1);
 
         let (removed_tx, removed_rx) = mpsc::channel();
         let root_b = root.clone();
@@ -510,6 +528,70 @@ mod tests {
         remove.join().unwrap().unwrap();
         let store = VoiceModelStore::new(root);
         assert!(!store.is_installed(&pair()) && !store.has_files(&pair()));
+    }
+
+    #[test]
+    fn cancelling_while_waiting_for_the_lock_returns_without_waiting_for_the_other_install() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+
+        let root = scratch("cancel-lock");
+        let (_fetch, release_tx, first) = spawn_paused_install(&root, model(), 0);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let (done_tx, done_rx) = mpsc::channel();
+        let (root_b, stop_b) = (root.clone(), Arc::clone(&stop));
+        let second = std::thread::spawn(move || {
+            let mut shares = Vec::new();
+            let result = VoiceModelStore::new(root_b).install_unless(
+                &Server::serving(b"abc"),
+                &model(),
+                &mut |share| shares.push(share),
+                &|| stop_b.load(Ordering::Relaxed),
+            );
+            done_tx.send(()).unwrap();
+            (result, shares)
+        });
+        assert!(done_rx.recv_timeout(Duration::from_millis(60)).is_err());
+        stop.store(true, Ordering::Relaxed);
+        let returned_before_release = done_rx.recv_timeout(Duration::from_secs(30)).is_ok();
+        release_tx.send(()).unwrap();
+
+        first.join().unwrap().unwrap();
+        let (second_result, shares) = second.join().unwrap();
+        assert!(returned_before_release);
+        assert!(second_result.is_ok());
+        assert!(shares.is_empty());
+    }
+
+    #[test]
+    fn cancelling_mid_file_does_not_report_progress_after_cancel() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct CancellingFetch<'a>(&'a AtomicBool);
+        impl Fetch for CancellingFetch<'_> {
+            fn get(&self, _: &str, _: usize) -> Result<Vec<u8>, InstallError> {
+                self.0.store(true, Ordering::Relaxed);
+                Ok(b"abc".to_vec())
+            }
+        }
+
+        let store = VoiceModelStore::new(scratch("cancel-mid-file"));
+        let stop = AtomicBool::new(false);
+        let mut shares = Vec::new();
+        store
+            .install_unless(
+                &CancellingFetch(&stop),
+                &model(),
+                &mut |share| shares.push(share),
+                &|| stop.load(Ordering::Relaxed),
+            )
+            .unwrap();
+        assert_eq!(shares, [0.0]);
+        assert!(store.is_installed(&model()));
     }
 
     #[test]
