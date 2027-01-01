@@ -73,11 +73,11 @@
       "kind": "tool_call",
       "localId": "call_search",
       "order": "11",
-      "seq": "11",
+      "seq": "13",
       "tool": {
         "kind": "grep",
         "locations": [],
-        "status": "in_progress",
+        "status": "failed",
         "title": "grep TODO",
         "toolCallId": "call_search"
       }
@@ -86,11 +86,11 @@
       "kind": "tool_call",
       "localId": "call_read",
       "order": "12",
-      "seq": "12",
+      "seq": "14",
       "tool": {
         "kind": "read",
         "locations": [],
-        "status": "in_progress",
+        "status": "failed",
         "title": "read",
         "toolCallId": "call_read"
       }
@@ -98,8 +98,8 @@
     {
       "kind": "turn_end",
       "localId": "msg_0007",
-      "order": "13",
-      "seq": "13",
+      "order": "15",
+      "seq": "15",
       "stopReason": "cancelled"
     }
   ]

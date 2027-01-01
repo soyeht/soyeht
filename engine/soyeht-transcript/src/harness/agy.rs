@@ -114,11 +114,14 @@ impl Decoder for Agy {
         let at = record["created_at"].as_str().map(str::to_owned);
         let kind = record["type"].as_str().unwrap_or("");
         match kind {
-            "USER_INPUT" => out.push(Draft::User {
-                id: format!("s{step}"),
-                at,
-                text: record["content"].as_str().unwrap_or("").to_owned(),
-            }),
+            "USER_INPUT" => {
+                self.waiting.clear();
+                out.push(Draft::User {
+                    id: format!("s{step}"),
+                    at,
+                    text: record["content"].as_str().unwrap_or("").to_owned(),
+                });
+            }
             "PLANNER_RESPONSE" => self.planner(step, at, record, out),
             other if NOTES.contains(&other) => {}
             _ if record["source"].as_str() == Some("MODEL") => self.answer(step, record, out),
@@ -160,6 +163,8 @@ impl Agy {
                 text: text.to_owned(),
             });
             if record["tool_calls"].as_array().is_none_or(Vec::is_empty) {
+                // A call the record never answered: its place is not for a call of the next turn.
+                self.waiting.clear();
                 out.push(Draft::TurnEnd {
                     id: format!("s{step}#end"),
                     at,

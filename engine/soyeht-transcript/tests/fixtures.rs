@@ -289,3 +289,33 @@ fn user_message_settles_open_calls_as_failed_and_bounds_open_list() {
         .count();
     assert_eq!(settled, RENDERED_VIEW_WINDOW_ITEMS);
 }
+
+#[test]
+fn a_call_never_answered_does_not_take_the_answer_of_the_next_turn() {
+    let mut dec = decoder("registry.antigravity-acp");
+    let mut view = View::default();
+    read_records(
+        dec.as_mut(),
+        &mut view,
+        &[
+            json!({"step_index": 10, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "tool_calls": [{"name": "run", "args": {}}, {"name": "run", "args": {}}]}),
+            json!({"step_index": 11, "source": "MODEL", "type": "RUN_COMMAND", "status": "DONE"}),
+            json!({"step_index": 12, "source": "USER", "type": "USER_INPUT", "content": "next"}),
+            json!({"step_index": 13, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "tool_calls": [{"name": "run", "args": {}}]}),
+            json!({"step_index": 14, "source": "MODEL", "type": "RUN_COMMAND", "status": "DONE"}),
+        ],
+    );
+    let calls = view.page(None, None).items;
+    let completed: Vec<_> = calls
+        .iter()
+        .filter(|item| {
+            item.tool
+                .as_ref()
+                .is_some_and(|tool| tool.status == ToolStatus::Completed)
+        })
+        .map(|item| item.local_id.as_str())
+        .collect();
+    assert_eq!(completed, ["s10c0", "s13c0"]);
+}
