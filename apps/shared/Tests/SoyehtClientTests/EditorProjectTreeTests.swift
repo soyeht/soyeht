@@ -303,3 +303,56 @@ private func paths(_ tree: EditorProjectTree) -> [String] { tree.rows.map(\.node
   #expect(client.projectTree("workspace-1").expanded.contains("src"))
   #expect(client.projectTree("workspace-1").children["src"] != nil)
 }
+
+private func expandedTree(folderNames: [String]) -> EditorProjectTree {
+  var tree = EditorProjectTree()
+  tree.apply(listing("", folderNames.map { ($0, true) }))
+  for name in folderNames {
+    tree.expand(name)
+    tree.apply(listing(name, []))
+  }
+  return tree
+}
+
+@Test func watchedDirectoriesAreCappedToRootAndMostRecentlyOpened() {
+  let limit = ProtocolLimits.projectTreeWatches
+  let names = (0..<(limit + 2)).map { String(format: "d%03d", $0) }
+  var tree = expandedTree(folderNames: names)
+
+  let watched = tree.watchedDirectories
+  #expect(watched.count == limit)
+  #expect(watched.contains(EditorProjectTree.root))
+  // The 3 oldest folders (d000, d001, d002) drop out; root + last (limit - 1) stay.
+  #expect(!watched.contains("d000"))
+  #expect(!watched.contains("d001"))
+  #expect(!watched.contains("d002"))
+  #expect(watched.contains("d003"))
+  #expect(watched.contains(names[limit + 1]))
+
+  // Reopening an old folder brings it back into the watched set.
+  tree.collapse("d000")
+  tree.expand("d000")
+  tree.apply(listing("d000", []))
+  #expect(tree.watchedDirectories.contains("d000"))
+  #expect(!tree.watchedDirectories.contains("d003"))
+}
+
+@Test func aFolderThatWasNotWatchedIsListedAgainWhenItIs() {
+  let limit = ProtocolLimits.projectTreeWatches
+  let names = (0..<limit).map { String(format: "d%03d", $0) }
+  var tree = expandedTree(folderNames: Array(names.dropLast()))
+  #expect(tree.settleWatched(tree.watchedDirectories) == ([], false))
+
+  // One more than the engine takes: the oldest is left out, and that is told once.
+  tree = expandedTree(folderNames: names)
+  #expect(tree.settleWatched(tree.watchedDirectories) == ([], true))
+  #expect(tree.settleWatched(tree.watchedDirectories) == ([], false))
+
+  tree.collapse(names[limit - 1])
+  #expect(tree.settleWatched(tree.watchedDirectories) == (["d000"], false))
+  #expect(tree.settleWatched(tree.watchedDirectories) == ([], false))
+
+  tree.expand(names[limit - 1])
+  tree.apply(listing(names[limit - 1], []))
+  #expect(tree.settleWatched(tree.watchedDirectories) == ([], true))
+}

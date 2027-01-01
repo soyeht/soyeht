@@ -1,6 +1,12 @@
 import Foundation
 import SoyehtProtocol
 
+private struct ProjectTreeWatchLimitNotice: LocalizedError {
+  var errorDescription: String? {
+    "Too many open folders; only the newest ones update automatically."
+  }
+}
+
 /// Project panel operations. Every filesystem change goes through the engine,
 /// which confines it to the workspace; a paired iPhone or iPad has the same
 /// powers as the person at the Mac.
@@ -29,7 +35,7 @@ extension EngineClient {
       let revision = connectionRevision
       editorWorkspace.watched[workspaceId] = nil
       guard
-        await refreshDirectories(workspaceId, paths: projectTree(workspaceId).watchedDirectories)
+        await refreshDirectories(workspaceId, paths: projectTree(workspaceId).listedDirectories)
       else { return }
       guard connected, connectionRevision == revision else { return }
       editorWorkspace.treeConnection[workspaceId] = revision
@@ -56,11 +62,15 @@ extension EngineClient {
     }
     do {
       let watched = projectTree(workspaceId).watchedDirectories
-      guard editorWorkspace.watched[workspaceId] != watched else { return }
-      _ = try await request(
-        .projectTreeWatch,
-        .encoded(ProjectTreeWatchParams(workspaceId: workspaceId, paths: watched)))
-      editorWorkspace.watched[workspaceId] = watched
+      if editorWorkspace.watched[workspaceId] != watched {
+        _ = try await request(
+          .projectTreeWatch,
+          .encoded(ProjectTreeWatchParams(workspaceId: workspaceId, paths: watched)))
+        editorWorkspace.watched[workspaceId] = watched
+      }
+      guard let settled = editorWorkspace.trees[workspaceId]?.settleWatched(watched) else { return }
+      if settled.leavesOut { tell(ProjectTreeWatchLimitNotice()) }
+      _ = await refreshDirectories(workspaceId, paths: settled.stale)
     } catch is CancellationError {
       return
     } catch {
@@ -75,9 +85,9 @@ extension EngineClient {
 
   /// Whether the engine answered for every folder. Without its answer the folders stay as they are.
   func refreshDirectories(_ workspaceId: String, paths: [String]) async -> Bool {
-    let listed = Set(projectTree(workspaceId).watchedDirectories)
+    let listed = Set(projectTree(workspaceId).listedDirectories)
     for path in paths where listed.contains(path) {
-      guard projectTree(workspaceId).watchedDirectories.contains(path) else { continue }
+      guard projectTree(workspaceId).listedDirectories.contains(path) else { continue }
       do {
         try await loadProjectDirectory(workspaceId, path: path)
       } catch is CancellationError {
@@ -87,7 +97,7 @@ extension EngineClient {
           settleUnrequested(error, kind: "project_folder", key: workspaceId)
           return false
         }
-        if projectTree(workspaceId).watchedDirectories.contains(path) {
+        if projectTree(workspaceId).listedDirectories.contains(path) {
           closeUnreadDirectory(workspaceId, path: path, error)
         }
       }

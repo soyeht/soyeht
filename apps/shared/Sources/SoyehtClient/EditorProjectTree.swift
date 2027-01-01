@@ -50,6 +50,11 @@ public struct EditorProjectTree: Equatable, Sendable {
   public private(set) var truncated: Set<String> = []
   public var selection: String?
   public private(set) var showIgnored = false
+  /// The expanded folders in the order they were opened, the newest last.
+  private var opened: [String] = []
+  /// Folders on screen that the engine did not watch at the last request: nothing tells what
+  /// changed in them, so they are listed again when it watches them.
+  private var unwatched: Set<String> = []
 
   public init() {}
 
@@ -78,9 +83,28 @@ public struct EditorProjectTree: Equatable, Sendable {
     }
   }
 
-  /// Folders whose listing is on screen; the client watches exactly these.
-  public var watchedDirectories: [String] {
+  /// Folders whose listing is on screen.
+  var listedDirectories: [String] {
     expanded.filter { children[$0] != nil && isReachable($0) }.sorted()
+  }
+
+  /// The folders on screen that the client watches: all of them, or the root and the ones opened
+  /// last when there are more than the engine takes.
+  public var watchedDirectories: [String] {
+    let listed = listedDirectories
+    let limit = ProtocolLimits.projectTreeWatches
+    guard listed.count > limit else { return listed }
+    let shown = Set(listed)
+    return ([Self.root] + opened.filter(shown.contains).suffix(limit - 1)).sorted()
+  }
+
+  /// Notes that the engine watches `watched`. Returns the folders to list again, and whether this
+  /// is the first time that some on screen are left out.
+  mutating func settleWatched(_ watched: [String]) -> (stale: [String], leavesOut: Bool) {
+    let stale = watched.filter(unwatched.contains)
+    let before = unwatched
+    unwatched = Set(listedDirectories).subtracting(watched)
+    return (stale, before.isEmpty && !unwatched.isEmpty)
   }
 
   /// Expanded folders on screen that still need a listing; a nested folder
@@ -125,7 +149,7 @@ public struct EditorProjectTree: Equatable, Sendable {
   /// Expands a folder and reports whether it still has to be listed.
   @discardableResult
   public mutating func expand(_ directory: String) -> Bool {
-    expanded.insert(directory)
+    recordExpanded(directory)
     return children[directory] == nil
   }
 
@@ -134,6 +158,7 @@ public struct EditorProjectTree: Equatable, Sendable {
   public mutating func collapse(_ directory: String) {
     guard directory != Self.root else { return }
     expanded.remove(directory)
+    opened.removeAll { $0 == directory }
     let prefix = directory + "/"
     children = children.filter { $0.key != directory && !$0.key.hasPrefix(prefix) }
     truncated = truncated.filter { $0 != directory && !$0.hasPrefix(prefix) }
@@ -165,10 +190,8 @@ public struct EditorProjectTree: Equatable, Sendable {
   /// `auto_reveal_entries` does. Returns the folders that need a listing.
   @discardableResult
   public mutating func reveal(_ path: String) -> [String] {
-    var directory = Self.parent(of: path)
-    while directory != Self.root {
-      expanded.insert(directory)
-      directory = Self.parent(of: directory)
+    for directory in Self.ancestors(of: path).reversed() where directory != Self.root {
+      recordExpanded(directory)
     }
     selection = path
     return directoriesToLoad
@@ -262,9 +285,17 @@ public struct EditorProjectTree: Equatable, Sendable {
     return true
   }
 
+  private mutating func recordExpanded(_ directory: String) {
+    expanded.insert(directory)
+    guard directory != Self.root else { return }
+    opened.removeAll { $0 == directory }
+    opened.append(directory)
+  }
+
   private mutating func forget(_ path: String) {
     let prefix = path + "/"
     expanded = expanded.filter { $0 != path && !$0.hasPrefix(prefix) }
+    opened.removeAll { $0 == path || $0.hasPrefix(prefix) }
     children = children.filter { $0.key != path && !$0.key.hasPrefix(prefix) }
     truncated = truncated.filter { $0 != path && !$0.hasPrefix(prefix) }
     if let selection, selection == path || selection.hasPrefix(prefix) { self.selection = nil }
