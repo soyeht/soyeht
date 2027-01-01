@@ -70,6 +70,20 @@ fn uninstall_wait_locks_cancels_and_reads_projects_at_start(cx: &mut TestAppCont
         .advance_clock(Duration::from_millis(MACHINE_PROBE_MS + 100));
     cx.run_until_parked();
     wb.read_with(cx, |this, _| assert_eq!(this.quit.rule, Quit::Open));
+    // A sheet opened again does not take the press of before.
+    let wb = prepared(cx);
+    wb.update(cx, |this, cx| {
+        testing::tell(this, vec![Event::Disconnected("off".into())], cx);
+        answer_with(this, true, cmd(), cx);
+        this.uninstall.cancel();
+        this.uninstall.ask();
+    });
+    cx.run_until_parked();
+    wb.update(cx, |this, cx| quit::answer(this, true, cx));
+    cx.run_until_parked();
+    wb.read_with(cx, |this, _| {
+        assert!(!this.uninstall.working() && this.quit.rule == Quit::Open);
+    });
     assert!(ran.lock().unwrap().is_empty());
     let wb = prepared(cx);
     let mut step = |act: &dyn Fn(&mut Workbench, &mut Context<Workbench>)| {
