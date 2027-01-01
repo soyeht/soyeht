@@ -72,20 +72,26 @@ pub(crate) fn enumerate_project_files(root: &Path) -> io::Result<Vec<ProjectFile
         });
     let mut files = Vec::new();
     for entry in builder.build() {
-        let entry = entry.map_err(walk_error)?;
+        let Some(entry) = skip_missing(entry.map_err(walk_error))? else {
+            continue;
+        };
         let Some(kind) = entry.file_type() else {
             continue;
         };
         if !kind.is_file() || kind.is_symlink() {
             continue;
         }
-        let canonical = soyeht_platform::fs::canonicalize(entry.path())?;
+        let Some(canonical) = skip_missing(soyeht_platform::fs::canonicalize(entry.path()))? else {
+            continue;
+        };
         if !canonical.starts_with(&root) {
             continue;
         }
         let relative = canonical.strip_prefix(&root).ok().and_then(wire_path);
         if let Some(relative) = relative {
-            let metadata = fs::metadata(&canonical)?;
+            let Some(metadata) = skip_missing(fs::metadata(&canonical))? else {
+                continue;
+            };
             let modified_ms = metadata
                 .modified()
                 // ignored: a file system with no modification time reports 0, as before
@@ -103,6 +109,16 @@ pub(crate) fn enumerate_project_files(root: &Path) -> io::Result<Vec<ProjectFile
     }
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
     Ok(files)
+}
+
+/// A build or a branch switch removes files while the project is walked: one that is gone is left
+/// out, and does not end the walk.
+fn skip_missing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn is_source_metadata(path: &Path) -> bool {
@@ -170,5 +186,14 @@ mod tests {
             language(Path::new("notes.unknown")),
             EditorLanguage::PlainText
         );
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_left_out_of_the_walk_and_another_fault_ends_it() {
+        let gone = std::env::temp_dir().join(format!("sn-vanish-{}", Uuid::new_v4()));
+        assert_eq!(skip_missing(fs::metadata(&gone).map(|_| ())).unwrap(), None);
+        assert_eq!(skip_missing(Ok(1)).unwrap(), Some(1));
+        let refused: io::Result<()> = Err(io::ErrorKind::PermissionDenied.into());
+        assert!(skip_missing(refused).is_err());
     }
 }

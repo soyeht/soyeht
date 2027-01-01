@@ -664,8 +664,8 @@ async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of
 async fn replacing_a_watch_reports_already_watched_folders_that_changed() {
     let fixture = EditorFixture::new(&[("src/lib.rs", "lib\n"), ("lib/a.rs", "a\n")]).await;
     let mut followed = Followed::attach(fixture);
-    let workspace_id = followed.workspace_id.clone();
     followed.watch(&["", "src"]).await;
+    let workspace_id = followed.workspace_id.clone();
 
     followed.create("src/new.rs");
     followed.step(0);
@@ -675,4 +675,67 @@ async fn replacing_a_watch_reports_already_watched_folders_that_changed() {
         changed(&workspace_id, &["src"])
     );
     assert!(followed.changes().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_change_between_list_and_watch_is_reported_when_the_watch_starts() {
+    let fixture = EditorFixture::new(&[("src/lib.rs", "lib\n"), ("lib/a.rs", "a\n")]).await;
+    let mut followed = Followed::attach(fixture);
+    let workspace_id = followed.workspace_id.clone();
+
+    // First watch: list root and src, then create a file in src before watch arrives.
+    for path in ["", "src"] {
+        followed.fixture.call(
+            "project.tree.list",
+            json!({"workspaceId":workspace_id,"path":path}),
+        );
+    }
+    fs::write(followed.fixture.project().join("src/new.rs"), "").unwrap();
+    watch(&mut followed.fixture, &["", "src"]);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["src"])
+    );
+
+    // Expanding a new folder while already watching others: change between list and watch.
+    followed.fixture.call(
+        "project.tree.list",
+        json!({"workspaceId":workspace_id,"path":"lib"}),
+    );
+    fs::write(followed.fixture.project().join("lib/b.rs"), "").unwrap();
+    watch(&mut followed.fixture, &["", "src", "lib"]);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["lib"])
+    );
+    assert!(followed.changes().await.is_empty());
+
+    // Remembered listings stay bounded and are forgotten when the connection closes.
+    let connection = followed.fixture.connection.clone();
+    let limit = soyeht_protocol::limits::PROJECT_TREE_WATCHES;
+    for index in 0..=limit {
+        followed.fixture.core.project_watches.record_listed(
+            (connection.clone(), workspace_id.clone()),
+            format!("d{index}"),
+            Some(index as u64),
+        );
+    }
+    assert_eq!(
+        followed
+            .fixture
+            .core
+            .project_watches
+            .listed_count(&connection),
+        limit
+    );
+    followed.fixture.core.clients.remove(&connection);
+    followed.step(0);
+    assert_eq!(
+        followed
+            .fixture
+            .core
+            .project_watches
+            .listed_count(&connection),
+        0
+    );
 }
