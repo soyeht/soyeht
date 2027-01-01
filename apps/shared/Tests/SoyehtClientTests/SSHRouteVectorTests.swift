@@ -72,6 +72,25 @@ extension BridgeGreetingReader.Reading {
   }
 }
 
+@Test func aSplitGreetingAtThePreambleLimitIsStillFound() {
+  let banner =
+    Data(String(repeating: "a", count: ClientPolicy.capsBridgePreambleBytes - 1).utf8)
+    + Data([0x0a])
+  let cases: [(String, String, BridgeGreetingReader.Reading)] = [
+    (ClientPolicy.remoteBridgeGreeting, "\nAB", .bridge(frames: Data("AB".utf8))),
+    ("soyeht-connect 2", "\n", .version),
+  ]
+  for (partial, rest, wanted) in cases {
+    var reader = BridgeGreetingReader()
+    #expect(reader.read(banner) == .waiting)
+    #expect(reader.read(Data(partial.utf8)) == .waiting)
+    #expect(reader.read(Data(rest.utf8)) == wanted)
+  }
+  var overlong = BridgeGreetingReader()
+  #expect(overlong.read(banner) == .waiting)
+  #expect(overlong.read(Data(String(repeating: "x", count: 65).utf8)) == .notSoyeht)
+}
+
 @Test func anEndOfTheRouteHasTheReasonOfTheVector() throws {
   let vector = try route()
   let rules = ContractVector.cases(vector, "stderrRules")
