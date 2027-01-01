@@ -5,7 +5,7 @@
 //! copies its standard error into one (ADR 0082) and a program with no terminal writes its log
 //! lines to one ([`super::to_file`]).
 
-use crate::fs::OpenOptionsPrivateExt;
+use crate::fs::{OpenOptionsPrivateExt, replace};
 use std::{
     borrow::Cow,
     fs::{self, File, OpenOptions},
@@ -84,9 +84,9 @@ impl RotatingFile {
                 let is_free = |index: &usize| fs::symlink_metadata(self.numbered(*index)).is_err();
                 let last = (1..self.keep).find(is_free).unwrap_or(self.keep);
                 for index in (1..last).rev() {
-                    fs::rename(self.numbered(index), self.numbered(index + 1))?;
+                    replace(&self.numbered(index), &self.numbered(index + 1))?;
                 }
-                fs::rename(&self.path, self.numbered(1))?;
+                replace(&self.path, &self.numbered(1))?;
             }
             // The open file is now a rotated one, and takes no line more.
             self.written = u64::MAX;
@@ -266,6 +266,31 @@ mod tests {
         log.write_lines(b"fits again\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "fits again\n");
         assert_eq!(texts(&[1, 2, 3]), ["live\n", "newer\n", "older\n"]);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_rotation_retries_when_the_log_file_is_held_for_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let directory = scratch("held-rotation");
+        let path = directory.join("a.log");
+        let mut log = RotatingFile::open(&path, 10, 2).unwrap();
+        log.write_lines(b"first\n").unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&path)
+            .unwrap();
+        let writer = std::thread::spawn(move || log.write_lines(b"second\n"));
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        drop(held);
+        writer.join().unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second\n");
+        assert_eq!(
+            fs::read_to_string(directory.join("a.log.1")).unwrap(),
+            "first\n"
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 }
