@@ -5,7 +5,20 @@ import SoyehtProtocol
 extension EngineClient {
   public func refreshUsageOnDetailsClick(_ provider: UsageProvider) {
     guard usage.refreshesOnDetailsClick(provider) else { return }
-    perform { try await self.refreshUsageAfterRateLimitOnce(provider) }
+    perform { try await self.refreshUsageStillOld(provider) }
+  }
+
+  /// A look at the details asks again after the wait only while the reading is still old.
+  func refreshUsageStillOld(
+    _ provider: UsageProvider,
+    wait: @escaping @MainActor @Sendable (UInt32) async throws -> Void = {
+      try await Task.sleep(for: .seconds($0))
+    }
+  ) async throws {
+    try await refreshUsageAfterRateLimitOnce(provider, wait: wait) { [self] in
+      guard usage.refreshesOnDetailsClick(provider) else { return }
+      try await refreshUsage(provider)
+    }
   }
 
   func loadUsage() async throws {
