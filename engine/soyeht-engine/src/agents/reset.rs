@@ -51,6 +51,8 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
         return Err(errors::pane_busy("Another agent operation is pending"));
     }
 
+    // Before anything is stored: without the link the new process cannot start.
+    core.supervisor()?;
     decide_open_requests(core, pane)?;
     let mut saved = core.pane(pane)?.stored.clone();
     let mut state = core.agent_state(pane)?;
@@ -257,6 +259,38 @@ mod tests {
         assert_eq!(closes.load(Ordering::SeqCst), 1);
         assert_eq!(spawns.load(Ordering::SeqCst), 1);
         assert_eq!(core.panes["agent"].stored.pane.generation, generation);
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn a_reset_without_the_supervisor_stores_and_tells_nothing() {
+        let (mut core, directory) = core_with_agent(&[]);
+        let (conn, mut rx) = human_client(&mut core);
+        let client = core.clients.get_mut(&conn).unwrap();
+        client.scope = "local:test".into();
+        client.events = true;
+        core.agents.get_mut("agent").unwrap().state.avatar = true;
+        core.ptyd = None;
+        let generation = core.panes["agent"].stored.pane.generation;
+        crate::test_panes::notifications(&mut rx);
+
+        let params = json!({"paneId": "agent", "idempotencyKey": "reset-down"});
+        let error = core
+            .agent_method(&conn, method::PANE_SESSION_RESET, &params)
+            .unwrap_err();
+        assert_eq!(
+            errors::kind(&error),
+            soyeht_protocol::ErrorKind::PtydUnavailable
+        );
+        assert_eq!(core.panes["agent"].stored.pane.generation, generation);
+        assert_ne!(core.panes["agent"].stored.pane.state, PaneState::Starting);
+        assert!(crate::test_panes::notifications(&mut rx).is_empty());
+        assert!(
+            core.store
+                .idempotency_receipt("local:test", "reset-down")
+                .unwrap()
+                .is_none()
+        );
         crate::test_paths::remove_after(core, directory);
     }
 }

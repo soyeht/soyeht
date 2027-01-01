@@ -210,6 +210,8 @@ impl Core {
         }
         if self.agents.switch(pane).is_some()
             || state.harness_switch.is_some()
+            // A step of a switch given up still ends, and would take a new one for its own.
+            || self.background.is_active(&step_job(pane))
             || !state.retired_processes.is_empty()
             || state.operation.is_some()
             || matches!(
@@ -576,6 +578,7 @@ impl Core {
             let Some(checkpoint) = state.harness_switch.clone() else {
                 continue;
             };
+            self.agents.take_switch(&pane);
             if let Some(candidate) = instances
                 .iter()
                 .find(|instance| {

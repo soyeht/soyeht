@@ -302,4 +302,17 @@ mod tests {
             .unwrap();
         assert_eq!(candidate.state.options.current_mode(), Some("agent"));
     }
+
+    #[test]
+    fn a_switch_given_up_at_a_new_link_is_over() {
+        let (mut core, directory) = core_with_agent(&[]);
+        arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+        await_switch_result(&mut core);
+
+        core.recover_harness_switches(&[]).unwrap();
+
+        assert!(!core.agents.has_switches());
+        core.advance_harness_switches().unwrap();
+        crate::test_paths::remove_after(core, directory);
+    }
 }
