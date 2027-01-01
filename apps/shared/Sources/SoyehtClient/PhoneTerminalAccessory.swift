@@ -62,7 +62,7 @@
     override func willMove(toWindow newWindow: UIWindow?) {
       super.willMove(toWindow: newWindow)
       if newWindow == nil {
-        _ = keyTrigger.touchCancelled()
+        keyTrigger.reset()
         stopRepeating()
       }
     }
@@ -127,7 +127,7 @@
         button.addAction(
           UIAction { [weak self] _ in
             guard let self else { return }
-            if self.keyTrigger.touchCancelled() == .stopRepeating { self.stopRepeating() }
+            if self.keyTrigger.touchCancelled(key) == .stopRepeating { self.stopRepeating() }
           }, for: event)
       }
       buttons[key.id] = button
@@ -193,7 +193,7 @@
         terminal.allowMouseReporting.toggle()
         button.isSelected = !terminal.allowMouseReporting
       case .dismissKeyboard:
-        _ = keyTrigger.touchCancelled()
+        keyTrigger.reset()
         stopRepeating()
         _ = terminal.resignFirstResponder()
       case .arrow(let direction):
