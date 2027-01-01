@@ -35,11 +35,7 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
     selection.flatMap { client.pane($0)?.workspaceId }
   }
   private var hasBlockingSheet: Bool {
-    if client.projectTrustSheet(selected: selectedWorkspaceId) != nil { return true }
-    switch action {
-    case .newPane, .newWorkspace, .avatar, .renameWorkspace: return true
-    case .closePane, .closeWorkspace, nil: return false
-    }
+    client.projectTrustSheet(selected: selectedWorkspaceId) != nil || action != nil
   }
 
   var body: some View {
@@ -85,8 +81,8 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
       reconcile(current, previous: previous)
       showRequestedPane()
     }
-    .onChange(of: selection) { _, paneId in
-      if paneId == nil { client.select(nil) }
+    .onChange(of: selection) { previous, paneId in
+      if paneId == nil, let previous, client.selectedPaneId == previous { client.select(nil) }
       if reconcilingSelection {
         reconcilingSelection = false
       } else {
@@ -148,7 +144,7 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
 
   /// Closes the pane on screen. A document closes from its own menu.
   @ToolbarContentBuilder private func closePaneButton(_ paneId: String) -> some ToolbarContent {
-    if client.panes.first(where: { $0.paneId == paneId })?.mode != .writing {
+    if client.connected, let pane = client.pane(paneId), pane.mode != .writing {
       ToolbarItem(placement: .topBarTrailing) {
         Button(role: .destructive) {
           action = .closePane(paneId)
