@@ -108,28 +108,46 @@ impl VoiceModelStore {
         })
     }
 
-    /// Fetches the model's files and keeps each only if it is the pinned one. `report` gets the share
-    /// of the bytes done, before the first file and after each.
+    /// Fetches the model's files and keeps each only if it is the pinned one. `report` gets the
+    /// share of the bytes done, before the first file and after each.
     pub fn install(
         &self,
         model: &PinnedModel,
         report: &mut dyn FnMut(f64),
     ) -> Result<(), InstallError> {
-        self.install_from(&Curl, model, report)
+        self.install_until(model, report, &|| false)
     }
 
-    pub(crate) fn install_from(
+    /// As `install`, checking `cancelled` before each file and stopping without error when it
+    /// returns true (leaving files already kept on disk).
+    pub fn install_until(
+        &self,
+        model: &PinnedModel,
+        report: &mut dyn FnMut(f64),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), InstallError> {
+        self.install_unless(&Curl, model, report, cancelled)
+    }
+
+    fn install_unless(
         &self,
         fetch: &dyn Fetch,
         model: &PinnedModel,
         report: &mut dyn FnMut(f64),
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<(), InstallError> {
+        if cancelled() {
+            return Ok(());
+        }
         let _lock =
             InstallLock::acquire(&self.root, model.directory).map_err(|_| InstallError::Write)?;
         report(0.0);
         let total: u64 = model.files.iter().map(|file| file.size).sum();
         let mut done = 0;
         for (index, file) in model.files.iter().enumerate() {
+            if cancelled() {
+                return Ok(());
+            }
             let path = self.file_path(model, index);
             if !has_pinned_file(&path, file) {
                 write(&path, &download_file(fetch, file)?)?;
@@ -257,6 +275,17 @@ mod tests {
         fn get(&self, url: &str, limit: usize) -> Result<Vec<u8>, InstallError> {
             self.requests.borrow_mut().push((url.to_owned(), limit));
             self.answer.clone()
+        }
+    }
+
+    impl VoiceModelStore {
+        fn install_from(
+            &self,
+            fetch: &dyn Fetch,
+            model: &PinnedModel,
+            report: &mut dyn FnMut(f64),
+        ) -> Result<(), InstallError> {
+            self.install_unless(fetch, model, report, &|| false)
         }
     }
 
@@ -481,5 +510,29 @@ mod tests {
         remove.join().unwrap().unwrap();
         let store = VoiceModelStore::new(root);
         assert!(!store.is_installed(&pair()) && !store.has_files(&pair()));
+    }
+
+    #[test]
+    fn cancelling_between_files_stops_the_install_and_keeps_the_file_already_fetched() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let store = VoiceModelStore::new(scratch("cancel-between"));
+        let pair = pair();
+        let server = Server::serving(b"abc");
+        let stop = AtomicBool::new(false);
+        store
+            .install_unless(
+                &server,
+                &pair,
+                &mut |share| {
+                    if share > 0.0 {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                },
+                &|| stop.load(Ordering::Relaxed),
+            )
+            .unwrap();
+        assert_eq!(server.requests.borrow().len(), 1);
+        assert!(store.has_files(&pair) && !store.is_installed(&pair));
     }
 }

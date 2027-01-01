@@ -248,23 +248,32 @@ impl VoiceCatalogue {
     }
 
     /// Fetches the runtime, when it is missing, and the model; each file is kept only if it is the
-    /// pinned one. `report` gets the share done, from 0 to 1.
+    /// pinned one. `report` gets the share done, from 0 to 1. `cancelled` is checked before the
+    /// runtime and before each file.
     pub fn install(
         &self,
         model: &PinnedModel,
         report: &mut dyn FnMut(f64),
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<(), InstallError> {
         // The runtime is a share of the work that is small beside the models'.
         const RUNTIME_SHARE: f64 = 0.1;
+        if cancelled() {
+            return Ok(());
+        }
         let installed = self
             .store
             .install_runtime(&mut |share| report(share * RUNTIME_SHARE))
             .and_then(|()| {
-                self.store.install(model, &mut |share| {
-                    report(RUNTIME_SHARE + share * (1.0 - RUNTIME_SHARE))
-                })
+                self.store.install_until(
+                    model,
+                    &mut |share| report(RUNTIME_SHARE + share * (1.0 - RUNTIME_SHARE)),
+                    cancelled,
+                )
             });
-        if let Err(error) = &installed {
+        if let Err(error) = &installed
+            && !cancelled()
+        {
             log::failure_with("voice.model_install_failed", &[("model", model.id)], error);
         }
         installed
