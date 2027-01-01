@@ -11,7 +11,7 @@ use soyeht_protocol::{client_policy::CAPS_WEB_LINKS, limits::WEB_FIELD_BYTES};
 use std::ops::Range;
 
 /// What a sentence puts after an address and the address does not own.
-const TRAILING: [char; 9] = ['.', ',', ';', ':', '!', '?', ')', ']', '}'];
+pub(super) const TRAILING: [char; 9] = ['.', ',', ';', ':', '!', '?', ')', ']', '}'];
 
 /// The byte ranges of the web addresses in `text`, in order.
 pub fn bare_addresses(text: &str) -> Vec<Range<usize>> {
