@@ -1,6 +1,9 @@
 use super::super::tests::{Rig, Yes};
 use super::*;
-use std::{cell::RefCell, path::PathBuf};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+};
 
 const PTYD: &str = soyeht_protocol::profile::PROD.ptyd_systemd_unit;
 const ENGINE: &str = soyeht_protocol::profile::PROD.engine_systemd_unit;
@@ -58,6 +61,8 @@ type Started = RefCell<Option<(PathBuf, Vec<String>, PathBuf)>>;
 struct Terminal {
     rig: Rig,
     started: Started,
+    said: RefCell<Vec<u8>>,
+    spawn_fails: Cell<bool>,
 }
 
 impl Terminal {
@@ -67,6 +72,8 @@ impl Terminal {
         Self {
             rig,
             started: RefCell::default(),
+            said: RefCell::default(),
+            spawn_fails: Cell::new(false),
         }
     }
 
@@ -74,12 +81,18 @@ impl Terminal {
         detached::log_file(&self.rig.root.join("logs"), "prod", std::process::id())
     }
 
+    fn said(&self) -> String {
+        String::from_utf8(self.said.borrow().clone()).unwrap()
+    }
+
     fn hand_over(&self, from: Way, commands: &Yes, answer: &str) -> Result<Value> {
+        self.said.borrow_mut().clear();
         let options = Options {
             delete_data: true,
             ..Options::default()
         };
         let base = self.rig.root.join("base");
+        let mut said = self.said.borrow_mut();
         hand_over(
             from,
             &self.rig.layout,
@@ -90,8 +103,11 @@ impl Terminal {
                 Path::new("/opt/next/soy$eht"),
                 &self.rig.root.join("logs"),
             ),
-            |_| Ok(answer.to_owned()),
+            (|_| Ok(answer.to_owned()), &mut *said),
             |program, arguments, log| {
+                if self.spawn_fails.get() {
+                    return Err(io::Error::other("cannot start"));
+                }
                 let arguments = arguments
                     .iter()
                     .map(|argument| argument.to_string_lossy().into_owned())
@@ -159,6 +175,7 @@ fn from_a_unit_the_run_is_a_unit_of_its_own_and_nothing_happens_here() {
     assert!(terminal.started.borrow().is_none());
     assert!(soyeht_platform::fs::dir_is_owner_only(log.parent().unwrap()).unwrap());
     assert!(log.is_file());
+    assert!(terminal.said().contains(&log.display().to_string()));
     terminal.untouched();
 }
 
@@ -185,6 +202,7 @@ fn from_a_session_the_run_is_started_in_one_of_its_own() {
     assert_eq!(program, Path::new("/opt/next/soy$eht"));
     assert_eq!(arguments, terminal.run_arguments());
     assert_eq!(log, terminal.log());
+    assert!(terminal.said().contains(&log.display().to_string()));
     assert!(commands.asked.borrow().is_empty());
     terminal.untouched();
 }
@@ -195,6 +213,7 @@ fn what_cannot_be_handed_over_changes_nothing() {
     let refusal = |from, commands: &Yes, answer: &str| {
         let error = terminal.hand_over(from, commands, answer).unwrap_err();
         assert!(terminal.started.borrow().is_none());
+        assert!(terminal.said().is_empty(), "{}", terminal.said());
         assert!(commands.reached.borrow().is_empty());
         terminal.untouched();
         error.to_string()
@@ -211,6 +230,12 @@ fn what_cannot_be_handed_over_changes_nothing() {
     let error = refusal(Way::Unit, &no_run, "prod");
     assert!(error.contains("nothing was changed"), "{error}");
     assert!(!terminal.log().exists());
+    // Spawning a detached session fails.
+    terminal.spawn_fails.set(true);
+    let error = refusal(Way::Session, &Yes::default(), "prod");
+    assert!(error.contains("cannot start"), "{error}");
+    assert!(!terminal.log().exists());
+    terminal.spawn_fails.set(false);
     // A unit is registered and the manager cannot be asked about it.
     let unit = terminal
         .rig
