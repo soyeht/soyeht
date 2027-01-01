@@ -2,7 +2,7 @@
 //! does reads as the parent agent's own.
 
 use crate::{agent::elapsed_text, timestamp};
-use soyeht_protocol::{SubagentRun, SubagentStatus, TranscriptMessage};
+use soyeht_protocol::{SubagentRun, SubagentStatus, TranscriptKind, TranscriptMessage};
 use std::{collections::HashMap, time::Duration};
 
 /// How long the one-line preview of a subagent's last message may be.
@@ -39,8 +39,12 @@ pub struct Group<'a> {
 
 /// Nests each subagent's messages under its row.
 pub fn entries(messages: &[TranscriptMessage]) -> Vec<Entry<'_>> {
+    let messages: Vec<&TranscriptMessage> = messages
+        .iter()
+        .filter(|message| message.kind != TranscriptKind::Usage)
+        .collect();
     let mut owned: HashMap<&str, Vec<&TranscriptMessage>> = HashMap::new();
-    for message in messages {
+    for &message in &messages {
         if let Some(owner) = &message.subagent_id {
             owned.entry(owner).or_default().push(message);
         }
@@ -52,7 +56,7 @@ pub fn entries(messages: &[TranscriptMessage]) -> Vec<Entry<'_>> {
         .collect();
     let mut placed: Vec<&str> = Vec::new();
     let mut result = Vec::new();
-    for message in messages {
+    for &message in &messages {
         if let Some(owner) = &message.subagent_id {
             // A page can hold a subagent's activity without the row it follows.
             if !rows.contains(&owner.as_str()) && !placed.contains(&owner.as_str()) {

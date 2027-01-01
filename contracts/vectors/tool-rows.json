@@ -340,6 +340,21 @@
       }
     },
     {
+      "name": "a Windows path outside the workspace that the title names is not repeated",
+      "root": "C:\\Users\\p\\proj",
+      "title": "Read D:\\other\\x.txt",
+      "locations": [
+        {
+          "path": "D:\\other\\x.txt",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Read D:\\other\\x.txt",
+        "locations": []
+      }
+    },
+    {
       "name": "the Windows workspace folder itself is a dot",
       "root": "C:\\Users\\p\\proj",
       "title": "C:\\Users\\p\\proj",

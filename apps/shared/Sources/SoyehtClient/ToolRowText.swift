@@ -26,7 +26,7 @@ struct ToolRowText: Equatable, Sendable {
     locations = tool.locations.compactMap { location in
       let path = Self.relative(location.path, root: root)
       if let line = location.line { return "\(path):\(UInt64(line) + 1)" }
-      return path == "." || Self.names(titleScalars, Array(path.unicodeScalars)) ? nil : path
+      return path == "." || Self.names(titleScalars, Array(Self.slashes(path))) ? nil : path
     }
   }
 

@@ -13,8 +13,8 @@ import UniformTypeIdentifiers
   @ObservationIgnored let loadTimeout: Duration
   /// True on the engine's Mac, where a non-image file is linked in place.
   let linkHostFiles: Bool
-  /// Attachments staged outside this list (such as picked web elements) that share the same cap.
-  @ObservationIgnored var otherCount: () -> Int = { 0 }
+  /// The files staged outside this list (picked web elements), which share its two limits.
+  @ObservationIgnored var others: () -> (count: Int, bytes: Int) = { (0, 0) }
 
   public init(linkHostFiles: Bool, loadTimeout: Duration = .seconds(60)) {
     self.linkHostFiles = linkHostFiles
@@ -51,10 +51,10 @@ import UniformTypeIdentifiers
     var restored = AgentAttachmentList()
     notice = nil
     let split = list.items.firstIndex { !earlier.contains($0.id) } ?? list.items.endIndex
-    let existing = otherCount()
+    let others = others()
     for draft in list.items[..<split] + drafts + list.items[split...] {
       do {
-        try restored.add(draft, otherCount: existing)
+        try restored.add(draft, others: others)
       } catch {
         notice = error.message
       }
@@ -68,10 +68,10 @@ import UniformTypeIdentifiers
   }
 
   private func apply(_ results: [AgentAttachmentResult]) {
-    let existing = otherCount()
+    let others = others()
     for result in results {
       do {
-        try list.add(result.get(), otherCount: existing)
+        try list.add(result.get(), others: others)
       } catch {
         notice = error.message
       }

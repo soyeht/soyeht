@@ -78,6 +78,8 @@ public struct AgentComposerControls: Equatable, Sendable {
   public let action: AgentComposerAction
   /// A message can be sent or queued right now.
   public let canSend: Bool
+  /// A race can start right now; staged attachments are not carried into a race.
+  let canRace: Bool
   /// Return queues the message behind the running turn.
   public let queuesOnSubmit: Bool
   public let placeholder: String
@@ -90,7 +92,8 @@ public struct AgentComposerControls: Equatable, Sendable {
   public init(
     harnessName: String, agent: AgentSession?, state: PaneState?, usage: TokenUsage?,
     hasDraft: Bool, connected: Bool, catalogue: [ModelInfo] = [],
-    switching: HarnessSwitchStatus? = nil, preparingAttachments: Bool = false
+    switching: HarnessSwitchStatus? = nil, preparingAttachments: Bool = false,
+    hasAttachments: Bool = false
   ) {
     self.harnessName = harnessName
     let options = agent?.options ?? []
@@ -109,6 +112,7 @@ public struct AgentComposerControls: Equatable, Sendable {
     let running = state?.isTurnRunning ?? false
     let starting = switching.flatMap { $0.kind == .starting ? $0.title : nil }
     canSend = hasDraft && connected && starting == nil && !preparingAttachments
+    canRace = canSend && !hasAttachments
     action =
       running && starting == nil
       ? .stop(enabled: state != .cancelling && connected)
