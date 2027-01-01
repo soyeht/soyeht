@@ -148,12 +148,12 @@ extension EngineClient {
   /// than that it is the last one.
   @discardableResult
   private func readWritingPage(_ fileId: String) async throws -> FileReadResult {
-    let start = editorFiles[fileId]?.viewport?.fromLine ?? 0
-    let page = try await fullEditorPage(fileId, from: start)
+    let turn = turnEditorPage(fileId)
+    let page = try await fullEditorPage(fileId, from: editorFiles[fileId]?.viewport?.fromLine ?? 0)
+    // A page asked for later, or a pane closed meanwhile, made this one old.
+    guard editorPageTurns[fileId] == turn else { return page }
     acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
-    if editorFiles[fileId]?.file.revision == page.file.revision {
-      invalidateEditorRefresh(fileId)
-    }
+    if editorFiles[fileId]?.file.revision == page.file.revision { invalidateEditorRefresh(fileId) }
     return page
   }
 

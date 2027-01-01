@@ -262,7 +262,7 @@ extension EngineClient {
   }
 
   @discardableResult
-  private func turnEditorPage(_ fileId: String) -> UInt64 {
+  func turnEditorPage(_ fileId: String) -> UInt64 {
     editorReadClock &+= 1
     editorPageTurns[fileId] = editorReadClock
     return editorReadClock
