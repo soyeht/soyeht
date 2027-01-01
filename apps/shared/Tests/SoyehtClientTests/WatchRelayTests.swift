@@ -54,16 +54,20 @@ import Testing
   }
 }
 
+@MainActor private var hostWorkspaces: [ObjectIdentifier: [WatchRelayWorkspace]] = [:]
+@MainActor private var hostSessions: [ObjectIdentifier: [String: AvatarPaneSession]] = [:]
+
 extension AvatarPaneFakeHost: WatchRelayHost {
   var engine: WatchEngineStatus { online ? .online : .offline }
   func avatarWorkspaces() -> [WatchRelayWorkspace] {
-    [
+    hostWorkspaces[ObjectIdentifier(self)] ?? [
       WatchRelayWorkspace(
         workspaceId: "w", name: "Reading", avatarId: "a1", faceVersion: faceVersion)
     ]
   }
   func session(forWorkspace workspaceId: String) -> AvatarPaneSession? {
-    workspaceId == "w" ? avatarSession : nil
+    if let mapped = hostSessions[ObjectIdentifier(self)] { return mapped[workspaceId] }
+    return workspaceId == "w" ? avatarSession : nil
   }
   func permission(of paneId: String) -> PermissionRequest? { permission }
   func answerPermission(paneId: String, requestId: String, optionId: String) async throws {
@@ -689,8 +693,63 @@ func speechGoesToTheWatchThatSpokeLastAndAnotherSessionOfTheSameWatchReplacesThe
   #expect(bench.relay.lastSelected.value(for: "watch-1") == "w")
 
   bench.relay.attach(second)
-  #expect(bench.relay.peers.isEmpty && bench.relay.feeds.isEmpty)
+  #expect(bench.relay.peers.values.allSatisfy { $0.selected == nil } && bench.relay.feeds.isEmpty)
   #expect(bench.relay.notices.isEmpty && bench.relay.outcomes.isEmpty)
   #expect(bench.relay.outcomeScopes.isEmpty && bench.relay.lastStates.isEmpty)
   #expect(bench.relay.lastSelected.value(for: "watch-1") == nil)
+}
+
+@MainActor @Test func aWelcomeThatIsTooLongKeepsTheSelectedWorkspace()
+  async throws
+{
+  let bench = Bench()
+  let key = ObjectIdentifier(bench.host)
+  defer {
+    hostWorkspaces[key] = nil
+    hostSessions[key] = nil
+  }
+  let wide = "\u{0001}"
+  let long = String(repeating: wide, count: ClientPolicy.watchIdChars - 3)
+  let all = (0..<ClientPolicy.watchWorkspacesMax).map {
+    WatchRelayWorkspace(
+      workspaceId: long + String($0),
+      name: String(repeating: wide, count: ClientPolicy.watchNameChars), avatarId: long)
+  }
+  hostWorkspaces[key] = all
+  let listed = await bench.relay.makeList().workspaces
+  let first = try #require(listed.first?.workspaceId)
+  let last = try #require(listed.last?.workspaceId)
+  #expect(first != last)
+  func pane(_ id: String) -> AvatarPaneSession {
+    AvatarPaneSession(
+      paneId: "p", workspaceId: id, avatarId: long, host: bench.host, stage: nil,
+      preferences: scratchDefaults("watch-trim-\(id)"),
+      makeLoop: { fatalError("no voice on the phone") })
+  }
+  hostSessions[key] = [first: pane(first), last: pane(last)]
+  bench.host.messages = [
+    transcriptMessage("m1", String(repeating: "a", count: ClientPolicy.watchReplyChars))
+  ]
+  bench.relay.lastSelected.store(last, for: "watch-1")
+
+  let welcome = try await bench.hello()
+  #expect(welcome.selected == last && welcome.more == true && welcome.reply != nil)
+  #expect(welcome.workspaces.last?.workspaceId == last)
+  #expect(welcome.workspaces.count < listed.count)
+  #expect(bench.relay.peers["s1"]?.selected == last && bench.relay.feeds[last] != nil)
+}
+
+@MainActor @Test func attachingAnotherClientKeepsPeersAndPushesTheNewWorkspaceList() async throws {
+  let bench = try await speakingBench()
+  bench.link.sent = []
+  bench.relay.attach(EngineClient(socket: "/tmp/watch-relay-switch.sock"))
+  #expect(bench.relay.peers["s1"]?.selected == nil && bench.relay.feeds.isEmpty)
+  try await bench.eventually {
+    bench.link.sent.contains(.speechStop(WatchSpeechStop(upTo: 2)))
+  }
+  try await bench.eventually {
+    bench.link.sent.contains {
+      if case .workspaces(let list) = $0 { list.workspaces.isEmpty } else { false }
+    }
+  }
 }

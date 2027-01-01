@@ -100,7 +100,12 @@ import SoyehtWatchRelay
     (speech as? KitWatchSpeech)?.client = client
     faces = AvatarVoiceKit.installed.faces
     host = client.map { AvatarClientHost($0) }
-    for session in Array(peers.keys) { end(session) }
+    for session in Array(peers.keys) {
+      peers[session]?.selected = nil
+      if let upTo = peers[session]?.speech.stop(), upTo > 0 {
+        Task { _ = await send(.speechStop(WatchSpeechStop(upTo: upTo)), to: session) }
+      }
+    }
     for workspaceId in Array(feeds.keys) { unfollow(workspaceId) }
     notices.removeAll()
     outcomes.removeAll()
@@ -252,6 +257,7 @@ import SoyehtWatchRelay
 
   /// The welcome as it fits in one message: it carries the list, a state with a question and the
   /// reply's text, and when all of them are too much the list gives way first, then the reply.
+  /// The selected workspace stays in the list: the phone follows it and the watch shows it.
   func fitted(_ welcome: WatchWelcome, session: String = WatchEnvelope.contextSession)
     -> WatchWelcome
   {
@@ -261,14 +267,9 @@ import SoyehtWatchRelay
         _ = try WatchMessage.welcome(welcome).envelope(session: session)
         return welcome
       } catch WatchRelayError.tooLarge {
-        if !welcome.workspaces.isEmpty {
-          welcome.workspaces.removeLast()
+        if let last = welcome.workspaces.lastIndex(where: { $0.workspaceId != welcome.selected }) {
+          welcome.workspaces.remove(at: last)
           welcome.more = true
-          if !welcome.workspaces.contains(where: { $0.workspaceId == welcome.selected }) {
-            welcome.selected = welcome.workspaces.first?.workspaceId
-            welcome.state = nil
-            welcome.reply = nil
-          }
         } else if welcome.reply != nil {
           welcome.reply = nil
         } else {
