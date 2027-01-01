@@ -105,6 +105,9 @@ impl EditorFile {
         if !at_least(&doc.disk_revision, &self.doc.disk_revision) {
             doc.disk_revision.clone_from(&self.doc.disk_revision);
             doc.conflicted = self.doc.conflicted;
+        } else if doc.disk_revision == self.doc.disk_revision && !self.doc.conflicted {
+            // A new conflict has a newer version of the disk: this page is from before the end.
+            doc.conflicted = false;
         }
         self.doc = doc;
         if !self.doc.conflicted {

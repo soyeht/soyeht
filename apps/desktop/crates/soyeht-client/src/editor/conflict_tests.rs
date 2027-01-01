@@ -343,6 +343,9 @@ fn a_choice_made_in_another_window_ends_the_banner() {
     let effects = state.apply(changed_on_disk(2));
     assert_eq!(view(&state), None);
     assert_eq!(reads(&effects), 1);
+    // A page read before the choice, which comes after it, does not bring the question back.
+    state.apply(read_at(1, 2, true, "mine"));
+    assert_eq!(view(&state), None);
     // A later conflict starts with no question and nothing said.
     state.apply(conflict(3));
     let shown = view(&state).unwrap();
