@@ -249,6 +249,8 @@ impl Core {
             return Ok(Outcome::Reply(result));
         }
         let id = errors::param_str(params, "paneId")?;
+        // A sign-in that has just ended counts before another one is started.
+        self.poll_agent_authentication(id)?;
         let mut state = self.agent_state(id)?;
         let relogin = state.is_signed_in();
         if !state.auth_required && state.phase != Phase::NeedsLogin && !relogin {
