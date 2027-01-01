@@ -111,6 +111,14 @@ internal fun postScrollTarget(
     else -> ScrollTarget.Grid
 }
 
+internal fun cursorVisible(
+    scrollY: Int,
+    viewportHeight: Int,
+    cursorTop: Int,
+    cursorBottom: Int,
+): Boolean =
+    viewportHeight > 0 && scrollY <= cursorTop && scrollY + viewportHeight >= cursorBottom
+
 private fun clampConsumed(consumed: Float, available: Float): Float =
     if (available >= 0f) consumed.coerceIn(0f, available) else consumed.coerceIn(available, 0f)
 
@@ -126,6 +134,21 @@ internal class TerminalHistoryScroll(private val follow: TranscriptFollow) : Nes
     var lastTouch: Offset = Offset.Zero
     var onScroll: (lines: Float, allowProgram: Boolean) -> TerminalScroll = { _, _ -> TerminalScroll(0f, false) }
     var onReturnToLive: () -> Unit = {}
+    private var wasAtBottom: Boolean = false
+    private var wasCursorVisible: Boolean = false
+
+    fun syncScrolledBack(scrolledBack: Boolean) {
+        this.scrolledBack = scrolledBack
+        if (scrolledBack) follow.paused()
+    }
+
+    fun onViewport(atBottom: Boolean, cursorShown: Boolean) {
+        if (cursorShown && (!wasCursorVisible || (atBottom && !wasAtBottom))) {
+            follow.atEnd()
+        }
+        wasAtBottom = atBottom
+        wasCursorVisible = cursorShown
+    }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (cellHeight <= 0f || preScrollTarget(available.y, scrolledBack) != ScrollTarget.History) {
@@ -139,7 +162,7 @@ internal class TerminalHistoryScroll(private val follow: TranscriptFollow) : Nes
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        follow.onPostScroll(consumed, available, source)
+        if (consumed.y != 0f) follow.paused()
         val fromFling = source == NestedScrollSource.SideEffect
         if (cellHeight <= 0f || postScrollTarget(available.y, takesWheel, fromFling) != ScrollTarget.History) {
             return Offset.Zero
@@ -198,7 +221,7 @@ internal fun TerminalGrid(
             )
         }
         LaunchedEffect(frame.scrolledBack) {
-            historyScroll.scrolledBack = frame.scrolledBack
+            historyScroll.syncScrolledBack(frame.scrolledBack)
         }
         historyScroll.takesWheel = frame.takesWheel
         historyScroll.cellHeight = style.cellHeight
@@ -213,11 +236,24 @@ internal fun TerminalGrid(
             onScroll(lines, row, column, allowProgram)
         }
         historyScroll.onReturnToLive = {
-            if (vertical.value + vertical.viewportSize >= cursorBottom) follow.atEnd()
+            if (cursorVisible(vertical.value, vertical.viewportSize, cursorTop, cursorBottom)) {
+                follow.atEnd()
+            }
         }
-        LaunchedEffect(vertical, cursorBottom, follow, frame.scrolledBack) {
+        val latestCursorTop by rememberUpdatedState(cursorTop)
+        val latestCursorBottom by rememberUpdatedState(cursorBottom)
+        LaunchedEffect(vertical, follow, frame.scrolledBack) {
             if (frame.scrolledBack) return@LaunchedEffect
-            snapshotFlow { vertical.value + vertical.viewportSize >= cursorBottom }.collect { shown -> if (shown) follow.atEnd() }
+            snapshotFlow {
+                !vertical.canScrollForward to cursorVisible(
+                    vertical.value,
+                    vertical.viewportSize,
+                    latestCursorTop,
+                    latestCursorBottom,
+                )
+            }.collect { (atBottom, cursorShown) ->
+                historyScroll.onViewport(atBottom, cursorShown)
+            }
         }
         LaunchedEffect(cursorTop, cursorBottom, vertical.viewportSize, follow.follows, frame.scrolledBack) {
             // Keep the line being typed in view, unless the person has scrolled away from it or reads the history.

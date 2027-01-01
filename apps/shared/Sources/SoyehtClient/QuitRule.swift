@@ -51,7 +51,7 @@ import SoyehtProtocol
     let may = await mayLeaveEdits()
     (isDeciding, isEnding) = (false, false)
     lossAccepted = may && holdsEdits
-    meanwhile?(may)
+    meanwhile?(false)
     meanwhile = nil
     return may
   }
@@ -64,7 +64,7 @@ import SoyehtProtocol
       lossAccepted = false
       return .now
     }
-    guard holdsEdits || successor != nil else { return .now }
+    guard holdsEdits || successor != nil || isEnding else { return .now }
     if isEnding { meanwhile = reply }
     // A request that comes while one is decided is answered by that decision.
     if !isDeciding {
