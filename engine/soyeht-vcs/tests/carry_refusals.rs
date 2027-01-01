@@ -123,6 +123,13 @@ fn a_submodule_with_work_that_only_this_machine_has() {
         refusal(source),
         Refusal::SubmoduleUnpushed("vendor/library".to_owned())
     );
+    git(source, &["add", "vendor/library"]);
+    git(&inside, &["checkout", "-q", "HEAD~1"]);
+    assert_eq!(
+        refusal(source),
+        Refusal::SubmoduleUnpushed("vendor/library".to_owned())
+    );
+    git(&inside, &["checkout", "-q", "main"]);
     git(&inside, &["push", "-q", "origin", "HEAD:main"]);
     assert!(inspect(source, &rules()).is_ok());
 }

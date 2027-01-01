@@ -25,11 +25,13 @@ pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> 
     let git = Git::open_arrival(&worktree, rules.environment, rules.limits.command)?;
     check_trees(&git, rules, received)?;
     ensure_clean(&git, received)?;
+    fill_sparse(&git, &received.head)?;
     let Some(work) = &received.work else {
         return Ok(());
     };
     git.call([
         "read-tree",
+        "--no-sparse-checkout",
         "--no-recurse-submodules",
         "-m",
         "-u",
@@ -43,6 +45,25 @@ pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> 
     git.call(["update-index", "-q", "--refresh"]).run_any()?;
     verify(&git, received, work)?;
     stage_submodules(&git, index, work)
+}
+
+/// The worktree of a repository with a sparse checkout has only the files of the chosen folders,
+/// and its index hides that the others are missing. The work can be in any of them, so all are
+/// put on the disk; the repository's own setting stays.
+fn fill_sparse(git: &Git, head: &str) -> Result<()> {
+    let sparse = git
+        .call(["config", "--type=bool", "core.sparseCheckout"])
+        .run_any()?;
+    if sparse.stdout.trim_ascii() != b"true" {
+        return Ok(());
+    }
+    git.call(["read-tree", "--no-sparse-checkout", head])
+        .run()?;
+    // Without what the disk has in the index, the checkout would refuse the files already there.
+    git.call(["update-index", "-q", "--refresh"]).run_any()?;
+    git.call(["checkout-index", "-q", "-a"]).run()?;
+    git.call(["update-index", "-q", "--refresh"]).run_any()?;
+    Ok(())
 }
 
 /// A submodule's folder is never touched, so a newer commit of it that the source had not staged
