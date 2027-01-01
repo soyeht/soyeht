@@ -130,6 +130,7 @@ pub(crate) fn open(
 pub(super) fn finish_configuration(
     state: &mut State,
     saved: &StoredPane,
+    method: &str,
     operation: soyeht_protocol::ConfigOperation,
     native_result: std::result::Result<Value, soyeht_acp::RpcError>,
     changes: &mut Changes,
@@ -145,7 +146,7 @@ pub(super) fn finish_configuration(
         .and_then(|value| {
             state
                 .options
-                .confirmed(&operation.config_id, &operation.value, &value)
+                .confirmed(Some(method), &operation.config_id, &operation.value, &value)
                 .map_err(native_error)
         });
     let result = match confirmation {
@@ -154,7 +155,8 @@ pub(super) fn finish_configuration(
             if let Some(key) = &initial {
                 state.requested_options.remove(key);
             }
-            super::configuration::confirmed(state, options, &operation.config_id);
+            let config = options.asked(Some(method), &operation.config_id).to_owned();
+            super::configuration::confirmed(state, options, &config);
             // A mode held to its ceiling says nothing of the option that failed before it.
             if initial.as_deref() != Some(super::configuration::MODE_KEY) {
                 state.initial_config_failed = false;
@@ -669,7 +671,7 @@ pub fn response(
         .clone()
         .filter(|operation| operation.operation_id == request.context)
     {
-        finish_configuration(state, saved, operation, result, changes)?;
+        finish_configuration(state, saved, &request.method, operation, result, changes)?;
         return Ok(());
     }
     Err(errors::invalid("Unexpected ACP response context"))

@@ -68,7 +68,10 @@ pub(super) fn probe_response(
                 .ok(),
             )
             .is_some_and(|(id, desired)| {
-                state.probe_options.confirmed(id, &desired, value).is_ok()
+                state
+                    .probe_options
+                    .confirmed(Some(&request.method), id, &desired, value)
+                    .is_ok()
             });
         if !confirmed {
             classified = ProbeResult::Inconclusive;

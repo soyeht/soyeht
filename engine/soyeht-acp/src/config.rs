@@ -15,6 +15,9 @@ pub enum Route {
 pub use soyeht_protocol::client_policy::PERMISSION_MODE_CATEGORY;
 /// Mode kind for presets that approve everything without asking.
 pub const FULL_ACCESS_KIND: &str = "full_access";
+/// The request that changes the mode of a session.
+const SET_MODE: &str = "session/set_mode";
+
 /// Adapters that predate `_meta.kind` still name their full-access presets.
 const FULL_ACCESS_MODE_IDS: [&str; 3] = ["bypassPermissions", "agent-full-access", "full-access"];
 
@@ -314,7 +317,7 @@ impl Options {
         match self.routes.get(id) {
             Some(Route::Client) => Ok(None),
             Some(Route::SessionMode) => Ok(Some((
-                "session/set_mode",
+                SET_MODE,
                 json!({"sessionId":session,"modeId":value}),
             ))),
             _ => {
@@ -327,23 +330,32 @@ impl Options {
         }
     }
 
+    /// The option that a request of `method` for the option `id` is about: the agent may have given
+    /// its mode another name since the mode was asked for.
+    pub fn asked<'a>(&'a self, method: Option<&str>, id: &'a str) -> &'a str {
+        match self.mode() {
+            Some(mode) if method == Some(SET_MODE) => &mode.id,
+            _ => id,
+        }
+    }
+
     /// Apply only after a successful native response, never when sending the
-    /// request. Client-enforced options need no response.
+    /// request. Client-enforced options need no response (`method` is `None`).
     pub fn confirmed(
         &self,
+        method: Option<&str>,
         id: &str,
         value: &ConfigValue,
         response: &Value,
     ) -> Result<Self, Error> {
-        if matches!(
-            self.routes.get(id),
-            Some(Route::SessionMode | Route::Client)
-        ) {
+        let set_mode = method == Some(SET_MODE);
+        let id = self.asked(method, id);
+        if set_mode || (method.is_none() && self.routes.get(id) == Some(&Route::Client)) {
             let mut next = self.clone();
             let option = next
                 .values
                 .iter_mut()
-                .find(|option| option.id == id)
+                .find(|option| option.id == id && (!set_mode || option.is_permission_mode()))
                 .ok_or(Error::MissingModeOption)?;
             option.current_value = value.clone();
             return Ok(next);
@@ -382,12 +394,16 @@ mod tests {
             .unwrap();
         assert_eq!(method, "session/set_config_option");
         assert_eq!(params["value"], "b");
-        assert!(options.confirmed("model", &value, &response).is_err());
+        assert!(
+            options
+                .confirmed(Some(method), "model", &value, &response)
+                .is_err()
+        );
         let mut confirmed = response.clone();
         confirmed["configOptions"][0]["currentValue"] = json!("b");
         assert_eq!(
             options
-                .confirmed("model", &value, &confirmed)
+                .confirmed(Some(method), "model", &value, &confirmed)
                 .unwrap()
                 .values[0]
                 .current_value,
@@ -418,14 +434,14 @@ mod tests {
         );
         assert_eq!(
             options
-                .confirmed("mode", &value, &json!({}))
+                .confirmed(Some("session/set_mode"), "mode", &value, &json!({}))
                 .unwrap()
                 .values[1]
                 .current_value,
             value
         );
         assert!(Options::from_response(&json!({"configOptions":[{"id":"x","name":"X","type":"boolean","currentValue":"false"}]})).is_err());
-        let next = options.confirmed("custom", &serde_json::from_value(json!(true)).unwrap(), &json!({"configOptions":[{"id":"custom","name":"Custom","type":"boolean","currentValue":true}]})).unwrap();
+        let next = options.confirmed(Some("session/set_config_option"), "custom", &serde_json::from_value(json!(true)).unwrap(), &json!({"configOptions":[{"id":"custom","name":"Custom","type":"boolean","currentValue":true}]})).unwrap();
         assert_eq!(next.routes.get("mode"), Some(&Route::SessionMode));
         assert_eq!(
             next.request("session", "mode", &value).unwrap().unwrap().0,
@@ -551,7 +567,7 @@ mod tests {
             .unwrap();
         let all = ConfigValue::V0("all".into());
         assert_eq!(options.request("session", "mode", &all).unwrap(), None);
-        let options = options.confirmed("mode", &all, &Value::Null).unwrap();
+        let options = options.confirmed(None, "mode", &all, &Value::Null).unwrap();
         assert_eq!(options.current_mode(), Some("all"));
         let announced = options.adopt(Options::from_response(&json!({"configOptions":[{"id":"fast","name":"Fast","type":"boolean","currentValue":true}]})).unwrap()).unwrap();
         assert_eq!(announced.current_mode(), Some("all"));
@@ -582,7 +598,12 @@ mod tests {
         let mut updated = response;
         updated["configOptions"][0]["currentValue"] = json!("b");
         let confirmed = options
-            .confirmed("model", &ConfigValue::V0("b".into()), &updated)
+            .confirmed(
+                Some("session/set_config_option"),
+                "model",
+                &ConfigValue::V0("b".into()),
+                &updated,
+            )
             .unwrap();
         assert_eq!(confirmed.current_model(), Some("b"));
         assert_eq!(confirmed.values.len(), 2);

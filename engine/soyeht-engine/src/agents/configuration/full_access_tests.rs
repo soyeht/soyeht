@@ -121,9 +121,17 @@ fn confirm(state: &mut State, answer: serde_json::Value) -> Changes {
     let pane = crate::model::stored_pane(pane);
     let mut changes = Changes::default();
     let operation = state.operation.clone().unwrap();
+    let method = state
+        .client
+        .pending
+        .values()
+        .find(|call| call.context == operation.operation_id)
+        .map_or("session/set_config_option", |call| call.method.as_str())
+        .to_owned();
     crate::agents::responses::finish_configuration(
         state,
         &pane,
+        &method,
         operation,
         Ok(answer),
         &mut changes,

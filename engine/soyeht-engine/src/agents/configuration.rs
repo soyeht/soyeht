@@ -343,7 +343,7 @@ pub(super) fn apply_client_option(
 ) -> Result<()> {
     let options = state
         .options
-        .confirmed(config, value, &json!({}))
+        .confirmed(None, config, value, &json!({}))
         .map_err(native_error)?;
     confirmed(state, options, config);
     Ok(())

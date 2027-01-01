@@ -9,14 +9,15 @@
 
 use super::*;
 use crate::agents::{held_updates, updates};
-use soyeht_acp::{rpc::Record, session::Update};
+use soyeht_acp::{rpc::Batch, session::Update};
 
-/// Whether one of `records`, read since the package was written, shows that the candidate took it.
+/// Whether one record of `batch`, read since the package was written, shows that the candidate took it.
 /// An error response before any that does is the refusal of the package.
-pub(super) fn took_the_package(state: &State, records: Vec<Record>) -> Result<bool> {
-    for record in records {
+pub(super) fn took_the_package(state: &State, batch: Batch) -> Result<bool> {
+    let mut took = false;
+    for record in batch.records {
         match record.message {
-            Message::Request { .. } => return Ok(true),
+            Message::Request { .. } => took = true,
             message @ Message::Response { .. } => {
                 // The driver of the pane takes the response; here only what it says counts.
                 let (_, response) = state
@@ -25,7 +26,7 @@ pub(super) fn took_the_package(state: &State, records: Vec<Record>) -> Result<bo
                     .response(message)
                     .map_err(native_error)?;
                 response.map_err(candidate_rpc_error)?;
-                return Ok(true);
+                took = true;
             }
             Message::Notification { method, params } => {
                 if method == session::UPDATE
@@ -33,12 +34,18 @@ pub(super) fn took_the_package(state: &State, records: Vec<Record>) -> Result<bo
                         .map_err(native_error)?
                         .is_some_and(|update| update.is_turn_output())
                 {
-                    return Ok(true);
+                    took = true;
                 }
             }
         }
+        if took {
+            break;
+        }
     }
-    Ok(false)
+    // The pane reads this log again after the switch: one that cannot be read is not taken.
+    batch
+        .error
+        .map_or(Ok(took), |error| Err(native_error(error)))
 }
 
 impl Candidate {

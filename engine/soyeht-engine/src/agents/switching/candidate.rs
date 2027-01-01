@@ -2,7 +2,7 @@
 //! applying the requested configuration.
 
 use super::*;
-use soyeht_acp::rpc::Record;
+use soyeht_acp::rpc::Batch;
 
 impl Core {
     /// Takes the records of one read of the candidate's output, and the next step. `true` when the
@@ -13,10 +13,10 @@ impl Core {
         next_name: &str,
         params: &PaneHarnessSwitchParams,
         candidate: &mut Candidate,
-        records: Vec<Record>,
+        batch: Batch,
     ) -> Result<bool> {
         if let CandidatePhase::Continuing(turn) = &candidate.phase {
-            if !acceptance::took_the_package(&candidate.state, records)? {
+            if !acceptance::took_the_package(&candidate.state, batch)? {
                 return Ok(false);
             }
             let turn = turn.clone();
@@ -25,7 +25,7 @@ impl Core {
         }
         let mut answered = false;
         let mut requested = None;
-        for record in records {
+        for record in batch.records {
             match record.message {
                 message @ Message::Response { .. } if !answered => {
                     answered = true;
@@ -49,6 +49,9 @@ impl Core {
                 }
             }
             candidate.consumed = record.to_seq;
+        }
+        if let Some(error) = batch.error {
+            return Err(native_error(error));
         }
         // Only now: an update that came with the answer may have moved the mode, which the
         // ceiling of the pane is checked against before the package is sent.
@@ -140,9 +143,10 @@ impl Core {
                 let options = candidate
                     .state
                     .options
-                    .confirmed(option_id, desired, &value)
+                    .confirmed(Some(&call.method), option_id, desired, &value)
                     .map_err(native_error)?;
-                crate::agents::configuration::confirmed(&mut candidate.state, options, option_id);
+                let config = options.asked(Some(&call.method), option_id).to_owned();
+                crate::agents::configuration::confirmed(&mut candidate.state, options, &config);
                 Ok(Some(remaining.clone()))
             }
             _ => Err(errors::harness_unavailable(
@@ -338,7 +342,7 @@ impl Candidate {
 pub(super) fn decode_candidate_output(
     candidate: &mut Candidate,
     output: soyeht_ptyd::wire::Output,
-) -> Result<Vec<Record>> {
+) -> Result<Batch> {
     let bytes = STANDARD
         .decode(output.bytes)
         .map_err(|_| errors::ptyd_unavailable("Invalid candidate output encoding"))?;
@@ -354,7 +358,7 @@ pub(super) fn decode_candidate_output(
         ));
     }
     if bytes.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Batch::default());
     }
     candidate.raw_output.extend_from_slice(&bytes);
     decode(&mut candidate.decoder, output.from_seq, &bytes).map_err(native_error)

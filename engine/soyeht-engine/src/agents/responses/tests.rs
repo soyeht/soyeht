@@ -421,3 +421,68 @@ fn session_load_disconnects_unfinished_replayed_subagents() {
     );
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn in_flight_set_mode_response_succeeds_after_config_option_update_switches_route() {
+    use crate::agents::configuration::{self, ChangeRequest};
+    use soyeht_acp::config::Route;
+
+    let (store, directory) = crate::agents::state::tests::scratch_store();
+    let mut state = offering(json!([]));
+    state.phase = Phase::Ready;
+    state.session_id = Some("s1".into());
+    state.options = Options::from_response(&json!({"modes": {
+        "currentModeId": "ask",
+        "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "all", "name": "Allow"}]
+    }}))
+    .unwrap();
+    let mut begin_changes = Changes::default();
+    let request = ChangeRequest {
+        config: "mode",
+        value: ConfigValue::V0("all".into()),
+        user: None,
+        started_at: "now".into(),
+        now_ms: 0,
+    };
+    configuration::begin(&mut state, "p", request, &mut begin_changes).unwrap();
+    let Message::Request { id, method, .. } = begin_changes.outgoing.remove(0) else {
+        panic!("expected mode request");
+    };
+    assert_eq!(method, "session/set_mode");
+
+    let native = Options::from_response(&json!({"configOptions": [{
+        "id": "permissions", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": "ask",
+        "options": [{"value": "ask", "name": "Ask"}, {"value": "all", "name": "Allow"}]
+    }]}))
+    .unwrap();
+    configuration::agent_changed(&mut state, native).unwrap();
+    assert_eq!(
+        state.options.route("permissions"),
+        Some(&Route::ConfigOption)
+    );
+
+    let runtime = Runtime {
+        data_directory: &directory,
+        now_ms: 0,
+        timestamp: "now",
+    };
+    let reply = Message::Response {
+        id,
+        result: Ok(json!({})),
+    };
+    let mut changes = Changes::default();
+    response(
+        &store,
+        &runtime,
+        &mut state,
+        &mut pane(),
+        reply,
+        &mut changes,
+    )
+    .unwrap();
+    assert_eq!(state.options.current_mode(), Some("all"));
+    assert_eq!(state.mode.as_deref(), Some("all"));
+    assert!(state.operation.is_none());
+    crate::test_paths::remove_after(store, &directory);
+}

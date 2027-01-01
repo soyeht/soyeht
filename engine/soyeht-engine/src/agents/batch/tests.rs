@@ -240,9 +240,8 @@ fn a_record_that_fails_leaves_the_records_before_it_committed_and_the_decoder_af
         text("agent_message_chunk", " too"),
     ];
     lines.push("this is not json\n".into());
-    // The bad line is in a record of its own: a record that does not decode applies none of it.
-    feed(&mut core, &lines[..2]);
-    feed(&mut core, &lines[2..]);
+    // One read holds them all.
+    feed(&mut core, &lines);
     assert!(core.decode_agent_log(PANE).is_err());
     assert_eq!(messages(&core, 4)[0].text, "kept too");
     let kept = (lines[0].len() + lines[1].len()) as u64;
