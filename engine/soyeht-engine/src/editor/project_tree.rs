@@ -46,7 +46,7 @@ impl Core {
         params: &Value,
     ) -> Result<Outcome> {
         if method == method::PROJECT_TREE_LIST {
-            self.project_tree_list(params)
+            self.project_tree_list(connection, params)
         } else {
             self.project_tree_watch(connection, params)
         }
@@ -54,31 +54,45 @@ impl Core {
 
     /// Reading a folder and the ignore rules above it can take as long as the disk or the network
     /// folder it is on, so it runs off the Core lock (ADR 0079).
-    fn project_tree_list(&self, params: &Value) -> Result<Outcome> {
+    fn project_tree_list(&self, connection: &str, params: &Value) -> Result<Outcome> {
         let request: ProjectTreeListParams = parameters(params, "project tree list")?;
         let workspace = model::workspace(&self.store, &request.workspace_id)?;
         let hooks = Arc::clone(&self.hooks);
+        let key = (connection.to_owned(), request.workspace_id.clone());
+        let path = request.path.clone();
         Ok(Outcome::Offload(Offload::new(
             "Project folder listing timed out",
             TREE_TIMEOUT,
             move || {
                 hooks.before_disk_work(method::PROJECT_TREE_LIST);
-                let listing = open_root(&workspace.path)?
+                let root = open_root(&workspace.path)?;
+                let fingerprint = root.fingerprint(&request.path).map_err(project_error)?;
+                let listing = root
                     .list(
                         &request.path,
                         request.show_ignored.unwrap_or(false),
                         PROJECT_TREE_ENTRIES,
                     )
                     .map_err(project_error)?;
-                serde_json::to_value(ProjectTreeListResult {
+                let value = serde_json::to_value(ProjectTreeListResult {
                     workspace_id: request.workspace_id,
                     path: request.path,
                     entries: listing.entries,
                     truncated: listing.truncated,
                 })
-                .map_err(|_| errors::internal("Project tree serialization failed"))
+                .map_err(|_| errors::internal("Project tree serialization failed"))?;
+                Ok((value, fingerprint))
             },
-            |_, listed| listed.map(Outcome::Reply),
+            move |core, listed| {
+                let (value, fingerprint) = listed?;
+                // ignored: a workspace closed while listing needs no remembered fingerprint
+                if core.clients.contains_key(&key.0)
+                    && model::workspace(&core.store, &key.1).is_ok()
+                {
+                    core.project_watches.record_listed(key, path, fingerprint);
+                }
+                Ok(Outcome::Reply(value))
+            },
         )))
     }
 
@@ -93,7 +107,7 @@ impl Core {
         let workspace = model::workspace(&self.store, &request.workspace_id)?;
         let key = (connection.to_owned(), request.workspace_id.clone());
         if request.paths.is_empty() {
-            self.project_watches.folders.remove(&key);
+            self.project_watches.forget(&key);
             return watch_reply(request).map(Outcome::Reply);
         }
         let plan = self.project_watches.plan(&request.workspace_id);
