@@ -16,7 +16,7 @@ private func key(_ id: String) throws -> PhoneTerminalKey {
     #expect(trigger.touchUpInside(target) == .fire)
     // Scroll drag cancels after touch-down: never fires.
     #expect(trigger.touchDown(target) == .none)
-    #expect(trigger.touchCancelled() == .none)
+    #expect(trigger.touchCancelled(target) == .none)
     // VoiceOver sends only touch-up-inside: fires once.
     #expect(trigger.touchUpInside(target) == .fire)
   }
@@ -33,8 +33,37 @@ private func key(_ id: String) throws -> PhoneTerminalKey {
     #expect(trigger.touchUpInside(arrow) == .stopRepeating)
     // Drag off or cancel stops repeating.
     #expect(trigger.touchDown(arrow) == .fireAndRepeat)
-    #expect(trigger.touchCancelled() == .stopRepeating)
+    #expect(trigger.touchCancelled(arrow) == .stopRepeating)
     // VoiceOver sends only touch-up-inside: sends once without starting repeat.
     #expect(trigger.touchUpInside(arrow) == .stopRepeatingAndFire)
   }
+}
+
+@Test func overlappingArrowPressesNeverDoubleFireOrCancelTheHeldRepeat() throws {
+  var trigger = PhoneTerminalKeyTrigger()
+  let left = try key("left")
+  let right = try key("right")
+
+  // Hold left, press right, lift left first: right keeps repeating and left does not refire.
+  #expect(trigger.touchDown(left) == .fireAndRepeat)
+  #expect(trigger.touchDown(right) == .fireAndRepeat)
+  #expect(trigger.touchUpInside(left) == .none)
+  #expect(trigger.touchUpInside(right) == .stopRepeating)
+
+  // Reverse release order: lifting right stops repeating, lifting left does not refire.
+  #expect(trigger.touchDown(left) == .fireAndRepeat)
+  #expect(trigger.touchDown(right) == .fireAndRepeat)
+  #expect(trigger.touchUpInside(right) == .stopRepeating)
+  #expect(trigger.touchUpInside(left) == .none)
+
+  // Cancelling a non-active held key keeps the active key repeating.
+  #expect(trigger.touchDown(left) == .fireAndRepeat)
+  #expect(trigger.touchDown(right) == .fireAndRepeat)
+  #expect(trigger.touchCancelled(left) == .none)
+  #expect(trigger.touchUpInside(right) == .stopRepeating)
+
+  // Reset drops held state so a later VoiceOver activation still fires.
+  #expect(trigger.touchDown(left) == .fireAndRepeat)
+  trigger.reset()
+  #expect(trigger.touchUpInside(left) == .stopRepeatingAndFire)
 }

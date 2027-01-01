@@ -314,6 +314,32 @@ extension PhoneMessageTests {
     #expect(sent.count == 2 && Set(sent.map(\.idempotencyKey)).count == 1)
     client.hideRenderedView("p", owner: owner)
   }
+
+  @Test func aReadingRefusalClearsWhenASubsequentStopOrSendSucceeds() async throws {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    _ = client.renderedViews.noteChange(
+      PaneViewChangedEvent(paneId: "p", state: .live, lastSeq: "2"))
+    #expect(!client.interruptRenderedTurn("p"))
+    #expect(client.renderedViews.refusal(of: "p") == .reading)
+
+    await readAgain(client, engine)
+    #expect(client.interruptRenderedTurn("p"))
+    #expect(client.renderedViews.refusal(of: "p") == nil)
+
+    _ = client.renderedViews.noteChange(
+      PaneViewChangedEvent(paneId: "p", state: .live, lastSeq: "3"))
+    #expect(!send("next", from: client))
+    #expect(client.renderedViews.refusal(of: "p") == .reading)
+
+    engine.saying = [.harness_busy]
+    engine.idle = false
+    await readAgain(client, engine)
+    #expect(send("next", from: client))
+    #expect(client.renderedViews.refusal(of: "p") == nil)
+    await settle { client.renderedViews.message(of: "p")?.state == .waiting }
+    #expect(client.renderedViews.refusal(of: "p") == nil)
+    client.hideRenderedView("p", owner: owner)
+  }
 }
 
 @Test func everyRefusalHasItsSentenceFromTheContract() {

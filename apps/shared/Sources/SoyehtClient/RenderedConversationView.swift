@@ -18,8 +18,6 @@ import SwiftUI
     DictationEngineStore.shared.session()
   })
   @FocusState private var focused: Bool
-  /// Why the last tap typed nothing; it goes when the draft changes.
-  @State private var refused: RenderedInputBlock?
 
   public init(
     client: EngineClient, paneId: String, style: AgentConversationStyle = .standard,
@@ -139,7 +137,7 @@ import SwiftUI
       turnRunning: pane?.state.isTurnRunning == true)
     return VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
       if let message { delivery(message.state) }
-      if let block = refused ?? state.notice { blocked(block) }
+      if let block = client.renderedViews.refusal(of: paneId) ?? state.notice { blocked(block) }
       HStack(alignment: .bottom, spacing: AgentComposerMetrics.controlSpacing) {
         caret.textField(text: draftBinding)
           .overlay(alignment: .topLeading) {
@@ -154,17 +152,14 @@ import SwiftUI
           .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont).focused($focused)
           .frame(minHeight: AgentComposerMetrics.controlHeight)
         AgentDictationButton(dictation: dictation, style: style)
-        sendButton(state.stops ? .stop(enabled: true) : .send(enabled: state.enabled))
+        sendButton(state)
       }
       .padding(.horizontal, PaneInteriorMetrics.cardPadding)
       .padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
       .paneInteriorFill(style.canvas, radius: PaneInteriorMetrics.composerRadius)
     }
     .padding(.horizontal, inset).padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
-    .onChange(of: draft) { _, draft in
-      refused = nil
-      client.renderedDraftChanged(draft, in: paneId)
-    }
+    .onChange(of: draft) { _, draft in client.renderedDraftChanged(draft, in: paneId) }
   }
 
   @ViewBuilder private func delivery(_ state: RenderedDelivery) -> some View {
@@ -191,26 +186,22 @@ import SwiftUI
   }
 
   /// Return adds a line, so Command-Return sends from a hardware keyboard, as in the agent composer.
-  @ViewBuilder private func sendButton(_ action: AgentComposerAction) -> some View {
+  @ViewBuilder private func sendButton(_ state: RenderedComposerState) -> some View {
     let button = AgentComposerActionButton(
-      action: action, style: style, send: submit,
-      stop: {
-        if !client.interruptRenderedTurn(paneId) { refused = client.renderedInputBlock(paneId) }
-      })
+      action: state.stops ? .stop(enabled: true) : .send(enabled: state.enabled), style: style,
+      send: submit,
+      stop: { client.interruptRenderedTurn(paneId) })
     #if os(iOS)
-      button.keyboardShortcut(.return, modifiers: .command)
+      button.background {
+        if focused { HardwareSendKey(enabled: state.enabled, send: submit) }
+      }
     #else
       button
     #endif
   }
 
-  private func sayWhy() { refused = client.renderedMessageBlock(paneId, message: draft) }
-
   private func submit() {
-    guard client.sendRenderedMessage(draft, to: paneId) else {
-      sayWhy()
-      return
-    }
+    guard client.sendRenderedMessage(draft, to: paneId) else { return }
     pin.repin()
     focused = true
   }
