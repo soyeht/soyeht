@@ -235,10 +235,19 @@ impl Change<'_> {
             return Err(Error::InvalidWebPermission);
         }
         Ok(self.transaction.execute(
-            "UPDATE web_permission_requests SET result=?1 WHERE request_id=?2 AND result IS NULL",
-            params![raw, request_id],
+            "UPDATE web_permission_requests SET result=?1,expires_ms=?2 \
+             WHERE request_id=?3 AND result IS NULL",
+            params![raw, chrono::Utc::now().timestamp_millis(), request_id],
         )? == 1)
     }
+}
+
+pub(crate) fn prune_permissions(connection: &Connection, now_ms: i64) -> Result<()> {
+    connection.execute(
+        "DELETE FROM web_permission_requests WHERE result IS NOT NULL AND expires_ms<?1",
+        [now_ms.saturating_sub(86_400_000)],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn permission_snapshot(connection: &Connection) -> Result<Vec<Value>> {

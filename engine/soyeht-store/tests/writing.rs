@@ -330,3 +330,28 @@ fn migration_from_populated_v20_preserves_writing_data_and_adds_create_intents()
         soyeht_store::database::SCHEMA_VERSION
     );
 }
+
+#[test]
+fn stale_writing_create_intents_are_pruned_after_a_day() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    seed_file(&mut store);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    for (key, created_ms) in [("old", 0), ("fresh", now_ms)] {
+        let mut intent = create_intent();
+        intent.idempotency_key = key.into();
+        intent.operation_id = format!("op-{key}");
+        intent.file_id = format!("file-{key}");
+        intent.pane_id = format!("pane-{key}");
+        intent.created_ms = created_ms;
+        store.record_writing_create_intent(&intent).unwrap();
+    }
+    store.prune().unwrap();
+    let kept = |key| {
+        store
+            .writing_create_intent("client:local", key)
+            .unwrap()
+            .is_some()
+    };
+    assert_eq!([kept("old"), kept("fresh")], [false, true]);
+}

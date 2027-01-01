@@ -758,12 +758,7 @@ impl Store {
         )?;
         let day_ago = Utc::now().timestamp() - 86400;
         tx.execute("DELETE FROM idempotency WHERE created_unix<?1", [day_ago])?;
-        // A message of `pane.view.say` whose outcome nobody recorded is remembered as long as a
-        // receipt; the intents of other inputs are the engine's sweep's to drop.
-        tx.execute(
-            "DELETE FROM input_intents WHERE operation_key LIKE ?1 AND created_unix<?2",
-            params![format!("{MESSAGE_OPERATION}%"), day_ago],
-        )?;
+        tx.execute("DELETE FROM input_intents WHERE created_unix<?1", [day_ago])?;
         tx.execute(
             "DELETE FROM pair_requests WHERE expires_unix<=?1",
             [Utc::now().timestamp()],
@@ -775,6 +770,8 @@ impl Store {
         let now_ms = Utc::now().timestamp_millis();
         crate::terminal_messages::prune(&tx, now_ms)?;
         crate::agents::prune_requests(&tx, now_ms)?;
+        crate::web::prune_permissions(&tx, now_ms)?;
+        crate::writing::prune_create_intents(&tx, now_ms)?;
         tx.commit()?;
         Ok(())
     }
