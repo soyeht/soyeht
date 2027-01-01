@@ -18,7 +18,7 @@ fn counting_a_document_holds_back_nobody_else() {
         json!({"fileId":file_id,"revision":"1"}),
     );
 
-    assert_eq!(reply["result"]["wordCount"], 9, "{reply}");
+    assert_eq!(reply["result"]["wordCount"], 8, "{reply}");
     assert_eq!(reply["result"]["elements"].as_array().unwrap().len(), 3);
 }
 
@@ -60,5 +60,5 @@ fn a_change_that_leaves_the_text_alone_is_in_the_answer_of_a_count_it_met() {
         );
     });
     assert_eq!(reply["result"]["document"]["focusMode"], true, "{reply}");
-    assert_eq!(reply["result"]["wordCount"], 9);
+    assert_eq!(reply["result"]["wordCount"], 8);
 }

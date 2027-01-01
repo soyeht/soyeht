@@ -145,6 +145,12 @@ fn wrap_value(
 
 fn selected_lines(source: &str, start: usize, end: usize) -> (usize, usize) {
     let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
+    // A selection that ends before the first character of a line leaves that line out.
+    let end = if end > start && source[..end].ends_with('\n') {
+        end - 1
+    } else {
+        end
+    };
     let line_end = source[end..]
         .find('\n')
         .map_or(source.len(), |index| end + index);
@@ -159,18 +165,24 @@ fn format_selected_lines(
 ) -> Result<String> {
     let (line_start, line_end) = selected_lines(source, start, end);
     let selected = &source[line_start..line_end];
+    let multi = selected.contains('\n');
+    let mut item_index = 0usize;
     let body = selected
         .split('\n')
-        .enumerate()
-        .map(|(index, line)| {
+        .map(|line| {
             let (content, ending) = match line.strip_suffix('\r') {
                 Some(content) => (content, "\r"),
                 None => (line, ""),
             };
-            format!(
+            if multi && content.trim().is_empty() {
+                return line.to_owned();
+            }
+            let formatted = format!(
                 "{}{ending}",
-                format_line(index, strip_block_prefix(content))
-            )
+                format_line(item_index, strip_block_prefix(content))
+            );
+            item_index += 1;
+            formatted
         })
         .collect::<Vec<_>>()
         .join("\n");
