@@ -416,14 +416,112 @@ fn opening_another_file_during_idle_grace_closes_the_last_closed_document() {
     assert_eq!(server.documents.values().next().unwrap().file_id, "second");
 
     let stale_uri = file_uri(&directory, &first.relative_path).unwrap();
-    let pos = json!({"line": 0, "character": 0});
-    let item = json!({"range": {"start": pos, "end": pos}, "message": "old"});
-    let diag = soyeht_lsp::encode(&json!({
-        "jsonrpc": "2.0",
-        "method": "textDocument/publishDiagnostics",
-        "params": {"uri": stale_uri, "diagnostics": [item]}
-    }))
-    .unwrap();
+    let diag = published_diagnostic(&stale_uri, "old");
     server.accept(&diag).unwrap();
     assert!(server.diagnostics.is_empty());
+}
+
+fn published_diagnostic(uri: &str, message: &str) -> Vec<u8> {
+    let pos = json!({"line": 0, "character": 0});
+    let item = json!({"range": {"start": pos, "end": pos}, "message": message});
+    soyeht_lsp::encode(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {"uri": uri, "diagnostics": [item]}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn late_diagnostics_during_idle_grace_are_ignored_for_closed_files() {
+    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
+    let file = open_rust_file(&mut core, "only");
+    core.sync_language_document(&key, &file).unwrap();
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .pending_writes
+        .clear();
+
+    core.editor.remove_pane("agent");
+    parking::files_left(&mut core, &["only".into()]);
+    assert!(
+        language(&core.languages, &key)
+            .unwrap()
+            .idle_since_ms
+            .is_some()
+    );
+
+    let uri = file_uri(&directory, &file.relative_path).unwrap();
+    link_counting_spawns(&mut core, published_diagnostic(&uri, "late"), false);
+    core.advance_language_servers();
+    core.advance_language_servers();
+
+    assert!(
+        language(&core.languages, &key)
+            .unwrap()
+            .diagnostics
+            .is_empty()
+    );
+    assert!(stored(&core).get(&key).unwrap().diagnostics.is_empty());
+    pass_the_grace(&mut core);
+    assert!(stored(&core).get(&key).unwrap().diagnostics.is_empty());
+}
+
+#[test]
+fn closing_one_of_two_panes_on_same_file_rebinds_document_to_open_pane() {
+    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
+    let mut first = open_rust_file(&mut core, "f1");
+    first.relative_path = "shared.rs".into();
+    first.pane_id = Some("left".into());
+    core.editor.insert(first.clone());
+    core.sync_language_document(&key, &first).unwrap();
+
+    let mut second = open_rust_file(&mut core, "f2");
+    second.relative_path = "shared.rs".into();
+    core.editor.insert(second);
+
+    core.editor.remove_pane("left");
+    parking::files_left(&mut core, &["f1".into()]);
+
+    let uri = file_uri(&directory, "shared.rs").unwrap();
+    assert_eq!(
+        language(&core.languages, &key).unwrap().documents[&uri].file_id,
+        "f2"
+    );
+    assert_eq!(
+        stored(&core).get(&key).unwrap().documents[&uri].file_id,
+        "f2"
+    );
+
+    // Syncing another file does not close shared.rs while f2 is still open.
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .pending_writes
+        .clear();
+    let other = open_rust_file(&mut core, "other");
+    core.sync_language_document(&key, &other).unwrap();
+    assert!(
+        !waiting(&core, &key)
+            .iter()
+            .any(|(method, doc, _)| method == "didClose" && doc == "shared.rs")
+    );
+    assert!(
+        language(&core.languages, &key)
+            .unwrap()
+            .documents
+            .contains_key(&uri)
+    );
+
+    // Late diagnostics route to the still-open pane's file_id.
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .pending_writes
+        .clear();
+    link_counting_spawns(&mut core, published_diagnostic(&uri, "still-open"), false);
+    core.advance_language_servers();
+    core.advance_language_servers();
+    assert_eq!(
+        language(&core.languages, &key).unwrap().diagnostics["f2"][0].message,
+        "still-open"
+    );
 }
