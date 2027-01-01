@@ -450,6 +450,17 @@ impl<P: EnginePort> Service<P> {
     }
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        self.call_while(name, arguments, &mut || true)
+    }
+
+    /// [`Self::call`] of an agent that may have cancelled: work it is not told of is asked for with
+    /// the same key again.
+    pub(crate) fn call_while(
+        &mut self,
+        name: &str,
+        arguments: Value,
+        still_waiting: &mut dyn FnMut() -> bool,
+    ) -> Result<Value> {
         let tool = TOOLS
             .iter()
             .find(|tool| tool.name == name)
@@ -459,6 +470,9 @@ impl<P: EnginePort> Service<P> {
         }
         let params = self.parameters(tool, arguments)?;
         let response = self.engine.request_with_attachment(tool.method, params);
+        if tool.method == method::TASK_NEXT && !still_waiting() {
+            return Ok(Value::Null);
+        }
         if tool.method == method::TASK_NEXT && matches!(response, Ok(_) | Err(Error::Remote(_))) {
             self.next_task_key = new_key();
         }
@@ -477,10 +491,15 @@ impl<P: EnginePort> Service<P> {
                 // A harness drops its connection on a message longer than its protocol allows,
                 // and carries the image in it as base64 and may carry it twice: a picture over
                 // the limit (a host that does not keep to it) is left out, and the agent is told.
-                content.push(json!({
-                    "type":"text",
-                    "text":"The page picture is larger than a tool result can carry and was left out; the text and links hold the page."
-                }));
+                let note = if tool.method == method::WEB_SCREENSHOT {
+                    "The page picture is larger than a tool result can carry and was left out; \
+                     use web_snapshot or web_read for the page, or web_screenshot with \
+                     fullPage: false."
+                } else {
+                    "The page picture is larger than a tool result can carry and was left out; \
+                     the text and links hold the page."
+                };
+                content.push(json!({"type":"text","text":note}));
             }
         }
         Ok(json!({

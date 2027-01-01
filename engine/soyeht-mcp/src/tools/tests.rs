@@ -524,20 +524,20 @@ impl EnginePort for ImageEngine {
 #[test]
 fn a_picture_over_the_limit_is_left_out_and_the_agent_is_told() {
     let mut service = Service::new(
-        ImageEngine(soyeht_protocol::limits::WEB_AGENT_IMAGE_BYTES + 1),
+        ImageEngine(limits::WEB_AGENT_IMAGE_BYTES + 1),
         context(false),
     );
-    let result = service
-        .call("web_read", json!({"paneId":"web","screens":3}))
-        .unwrap();
-    assert_eq!(result["content"].as_array().unwrap().len(), 2);
-    assert_eq!(result["content"][1]["type"], "text");
-    assert!(
-        result["content"][1]["text"]
-            .as_str()
-            .unwrap()
-            .contains("left out")
-    );
+    let mut note = |tool, args| {
+        let out = service.call(tool, args).unwrap();
+        assert_eq!(out["content"].as_array().unwrap().len(), 2);
+        assert_eq!(out["content"][1]["type"], "text");
+        out["content"][1]["text"].as_str().unwrap().to_owned()
+    };
+    let read = note("web_read", json!({"paneId":"web","screens":3}));
+    let shot = note("web_screenshot", json!({"paneId":"web"}));
+    assert!(read.contains("left out") && read.contains("text and links"));
+    let parts = ["left out", "web_snapshot", "web_read", "fullPage: false"];
+    assert!(!shot.contains("text and links") && parts.iter().all(|part| shot.contains(part)));
 }
 
 #[test]
