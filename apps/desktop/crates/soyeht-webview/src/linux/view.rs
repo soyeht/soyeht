@@ -336,11 +336,23 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
             (context, Some(context))
         }
     };
+    if context.is_null() {
+        return Err(Error::Unavailable("the web view could not be made"));
+    }
     let (width, height) = (clamp_extent(options.width), clamp_extent(options.height));
-    // SAFETY: GTK was initialized on this thread; the widgets are made and joined here.
+    // SAFETY: GTK was initialized on this thread; widgets are checked before use.
     let (webview, window, cookies) = unsafe {
         let webview = (api.webkit_web_view_new_with_context)(context);
         let window = (api.gtk_offscreen_window_new)();
+        if webview.is_null() || window.is_null() {
+            for widget in [window, webview].into_iter().filter(|p| !p.is_null()) {
+                (api.gtk_widget_destroy)(widget);
+            }
+            if let Some(context) = private_context {
+                (api.g_object_unref)(context);
+            }
+            return Err(Error::Unavailable("the web view could not be made"));
+        }
         (api.gtk_window_set_default_size)(window, width, height);
         (api.gtk_widget_set_size_request)(webview, width, height);
         (api.gtk_container_add)(window, webview);
@@ -348,9 +360,6 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
         let cookies = (api.webkit_website_data_manager_get_cookie_manager)(manager);
         (webview, window, cookies)
     };
-    if webview.is_null() || window.is_null() {
-        return Err(Error::Unavailable("the web view could not be made"));
-    }
     let view = Rc::new(ViewCtx {
         api,
         id,
