@@ -171,7 +171,7 @@ impl Core {
     }
 
     /// The panes whose capture is on and not running.
-    fn captures_to_restore(&self) -> Vec<String> {
+    pub(crate) fn captures_to_restore(&self) -> Vec<String> {
         self.panes
             .iter()
             .filter(|(id, pane)| {
@@ -593,6 +593,18 @@ mod tests {
             !core.background.is_active(RESTORE_JOB)
         });
         assert!(core.terminal_captures.is_empty());
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn a_failure_that_could_not_be_saved_is_told_again() {
+        static GATE: Gate = Gate::new();
+        static CELL: EngineBuildCell = EngineBuildCell::new(|| GATE.hash());
+        let directory = std::env::temp_dir().join(format!("sn-capture-told-{}", Uuid::new_v4()));
+        // The capture is gone and the pane still says that it records, as after a full disk.
+        let mut core = terminal_core(&directory, true, &CELL);
+        core.reconcile_experiment_captures().unwrap();
+        assert!(stop_reason(&core).contains("private recorder failed"));
         crate::test_paths::remove_after(core, directory);
     }
 

@@ -659,6 +659,12 @@ impl Core {
         for (pane_id, failure) in failed {
             self.fail_experiment_capture(&pane_id, Some(failure))?;
         }
+        // A failure that could not be saved, as on a full disk, left its pane marked as recording.
+        for pane_id in self.captures_to_restore() {
+            if !self.capture_restore_pending(&pane_id) {
+                self.fail_experiment_capture(&pane_id, None)?;
+            }
+        }
         Ok(())
     }
 
