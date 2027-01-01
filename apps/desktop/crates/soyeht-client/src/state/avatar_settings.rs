@@ -29,7 +29,7 @@ impl State {
         );
         let harness = sheet.draft.harness.clone();
         self.avatar_sheet = Some(sheet);
-        let mut effects = vec![send(AvatarCommand::LoadFace)];
+        let mut effects = vec![self.load_face()];
         if !self.harnesses_loaded {
             effects.push(Effect::LoadHarnesses);
         }
@@ -89,7 +89,7 @@ impl State {
         self.close_avatar_settings_if_missing();
         self.avatar_sheet
             .is_some()
-            .then(|| send(AvatarCommand::LoadFace))
+            .then(|| self.load_face())
             .into_iter()
             .collect()
     }
@@ -318,6 +318,7 @@ impl State {
             }
             sheet.stale_reload = true;
             sheet.failure = Some(STALE_VERSION.to_owned());
+            self.avatars.loading();
             return vec![Effect::LoadAvatars];
         }
         sheet.failure = Some(refusal.message.clone());

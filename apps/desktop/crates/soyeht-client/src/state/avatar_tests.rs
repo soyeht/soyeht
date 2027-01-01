@@ -546,3 +546,58 @@ fn late_assigned_or_renamed_leaves_another_sheet_open_while_updating_the_replica
         Some("Bo Two")
     );
 }
+
+#[test]
+fn adopt_keeps_bindings_and_library_changes_recorded_while_avatar_list_is_in_flight() {
+    use crate::avatar_settings::Event as AvatarEvent;
+    use crate::testing::{avatar, binding};
+
+    let mut state = State::default();
+    let effects = state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w1"), workspace("w2")],
+        capabilities: vec![json!("avatars")],
+        cursor: 1,
+        ..Snapshot::default()
+    }));
+    assert!(effects.contains(&Effect::LoadAvatars));
+    // While avatar.list is in flight, w2 is bound, a3 is added, a1 is renamed, and a2 is removed.
+    let mut w2_bound = binding("1", "New.");
+    w2_bound.workspace_id = "w2".into();
+    state.apply(Event::Avatar(AvatarEvent::Assigned(w2_bound)));
+    state.apply(Event::Avatar(AvatarEvent::Created(avatar("a3", "Cara"))));
+    state.apply(Event::Avatar(AvatarEvent::Renamed(avatar("a1", "Ada Two"))));
+    state.apply(Event::Notification {
+        name: EventName::AvatarChanged,
+        params: json!({"eventId": "6", "at": "2026-12-05T10:00:00Z", "avatarId": "a2",
+            "removed": true}),
+    });
+    // The earlier avatar.list arrives without w2 or a3, with old a1, and still listing a2.
+    state.apply(Event::Avatars(
+        serde_json::from_value(json!({
+            "avatars": [avatar("a1", "Ada"), avatar("a2", "Bo")],
+            "bindings": [{"workspaceId": "w1", "avatarId": "a1", "harness": "claude",
+                "persona": "", "revision": "1"}]
+        }))
+        .unwrap(),
+    ));
+    assert_eq!(
+        state.avatars.binding_for("w2").map(|b| b.persona.as_str()),
+        Some("New.")
+    );
+    assert_eq!(
+        state.avatars.avatar("a1").map(|a| a.name.as_str()),
+        Some("Ada Two")
+    );
+    assert_eq!(
+        state.avatars.avatar("a3").map(|a| a.name.as_str()),
+        Some("Cara")
+    );
+    assert!(state.avatars.avatar("a2").is_none());
+    // On a later reconnect, an untouched binding absent from avatar.list is dropped.
+    reconnect(&mut state);
+    state.apply(Event::Avatars(soyeht_protocol::AvatarListResult {
+        avatars: Vec::new(),
+        bindings: Vec::new(),
+    }));
+    assert!(state.avatars.binding_for("w2").is_none());
+}
