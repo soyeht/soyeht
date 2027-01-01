@@ -434,3 +434,63 @@ import Testing
   try await waitUntil { client.drafts.text(for: paneId) == "still waiting" }
   #expect(client.problem == nil)
 }
+
+@MainActor @Test func presentedAgentHydrationStopsAfterReconnectWithoutClearingNewFlights()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/sn-hydrate-reconnect/engine.sock")
+  client.connected = true
+  client.connectionRevision = 1
+  let paneIds = ["pane-a", "pane-b", "pane-c"]
+  for id in paneIds { client.upsertPane(PaneLayoutFixture.pane(id, workspace: "w", mode: .agent)) }
+  let presented = paneIds.map { PresentedPane(paneId: $0, isVisible: true) }
+  let gate = HeldGate()
+  var requested: Set<String> = []
+  client.requestStub = { _, params in
+    let id = params["paneId"].string ?? ""
+    requested.insert(id)
+    if id == "pane-a" {
+      await gate.wait()
+      throw ClientFailure.disconnected
+    }
+    return try .encoded(PaneTranscriptResult(items: []))
+  }
+  let task = Task { await client.hydratePresentedAgentPanes(presented) }
+  try await waitUntil { requested == ["pane-a"] }
+  client.connected = false
+  client.resetAgentSession()
+  client.connected = true
+  client.connectionRevision = 2
+  client.agentTranscriptLoadsInFlight["pane-a"] = 2
+  await gate.open()
+  await task.value
+  #expect(requested == ["pane-a"])
+  #expect(client.agentTranscriptLoadsInFlight["pane-a"] == 2)
+  #expect(client.quietFailures == 0)
+}
+
+@MainActor @Test func cancelledPresentedAgentHydrationStopsAndClearsInFlightPanes() async throws {
+  let client = EngineClient(socket: "/tmp/sn-hydrate-cancel/engine.sock")
+  client.connected = true
+  client.connectionRevision = 1
+  for id in ["pane-x", "pane-y"] {
+    client.upsertPane(PaneLayoutFixture.pane(id, workspace: "w", mode: .agent))
+  }
+  var requested: Set<String> = []
+  client.requestStub = { _, params in
+    requested.insert(params["paneId"].string ?? "")
+    try await Task.sleep(for: .seconds(1))
+    return try .encoded(PaneTranscriptResult(items: []))
+  }
+  let presented = [
+    PresentedPane(paneId: "pane-x", isVisible: true),
+    PresentedPane(paneId: "pane-y", isVisible: true),
+  ]
+  let task = Task { await client.hydratePresentedAgentPanes(presented) }
+  try await waitUntil { requested == ["pane-x"] }
+  task.cancel()
+  await task.value
+  #expect(requested == ["pane-x"])
+  #expect(client.agentTranscriptLoadsInFlight.isEmpty)
+  #expect(client.quietFailures == 0)
+}

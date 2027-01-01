@@ -236,14 +236,18 @@ extension EngineClient {
     let pending = AgentTranscriptHydrationPolicy.paneIdsToLoad(
       presented: presented, panes: panes, hydrated: hydrated, loading: loading)
     for paneId in pending { agentTranscriptLoadsInFlight[paneId] = revision }
-    for paneId in pending {
-      defer {
-        if agentTranscriptLoadsInFlight[paneId] == revision {
-          agentTranscriptLoadsInFlight.removeValue(forKey: paneId)
-        }
+    defer {
+      for paneId in pending where agentTranscriptLoadsInFlight[paneId] == revision {
+        agentTranscriptLoadsInFlight.removeValue(forKey: paneId)
       }
+    }
+    for paneId in pending {
+      guard connected, connectionRevision == revision, !Task.isCancelled else { break }
       do {
         try await loadAgentPane(paneId, replacing: true)
+      } catch is CancellationError {
+        // ignored: hydration stops when its task is cancelled.
+        break
       } catch {
         if absorbMissingPane(paneId, error) { continue }
         if connected && connectionRevision == revision {
