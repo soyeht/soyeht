@@ -124,6 +124,8 @@ struct PhoneWritingPresentationSurface: View {
           } label: {
             Text("\(slide.index + 1)")
               .font(.caption.monospaced().bold())
+              .lineLimit(1)
+              .minimumScaleFactor(0.7)
               .foregroundStyle(
                 slide.index == selectedSlide ? PhonePalette.onAccent : PhonePalette.secondary
               )
@@ -147,6 +149,7 @@ struct PhoneWritingPresentationSurface: View {
     }
     .scrollIndicators(.hidden)
     .background(PhonePalette.face)
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
   }
 
   private var stage: some View {
@@ -196,6 +199,7 @@ struct PhoneWritingPresentationSurface: View {
     .foregroundStyle(PhonePalette.secondary)
     .padding(.horizontal, 10)
     .background(PhonePalette.face)
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     .accessibilityElement(children: .combine)
   }
 

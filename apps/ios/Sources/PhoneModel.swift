@@ -18,6 +18,7 @@ final class PhoneModel {
   @ObservationIgnored let watch = WatchRelay(transport: PhoneWatchLink())
   @ObservationIgnored private var pairTask: Task<Void, Never>?
   @ObservationIgnored private var loaded = false
+  @ObservationIgnored private var pendingNotificationAnswers = 0
 
   init() {
     // A message of a watch may start the app with no screen (or find it in the background): the
@@ -48,7 +49,9 @@ final class PhoneModel {
   }
 
   func stopIfBackgroundIdle() {
-    if UIApplication.shared.applicationState == .background, !watch.hasSessions {
+    if UIApplication.shared.applicationState == .background, !watch.hasSessions,
+      pendingNotificationAnswers == 0
+    {
       client?.stop()
     }
   }
@@ -128,13 +131,17 @@ final class PhoneModel {
   func answerFromNotification(
     paneId: String, requestId: String, optionId: String, retry: PhoneNotice
   ) async {
+    pendingNotificationAnswers += 1
+    defer {
+      pendingNotificationAnswers -= 1
+      stopIfBackgroundIdle()
+    }
     guard let client else { return await retry.postUndelivered() }
     do {
       try await client.answerPermission(paneId: paneId, requestId: requestId, optionId: optionId)
     } catch {
       await retry.postUndelivered()
     }
-    stopIfBackgroundIdle()
   }
   func forgetMac() {
     do {

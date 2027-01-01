@@ -391,8 +391,13 @@ struct PhoneWritingLeaf: View {
         }
       )
       .accessibilityIdentifier("phone-writing-agent-\(agentPaneId)")
-      .task(id: agentPaneId) {
-        do { try await client.loadAgentConversation(agentPaneId) } catch {
+      .task(id: client.connected ? "\(agentPaneId):\(client.connectionRevision)" : nil) {
+        guard client.connected else { return }
+        do {
+          try await client.loadAgentConversation(agentPaneId)
+        } catch is CancellationError {
+          // ignored: tab switch, collapse or reconnect cancelled the load.
+        } catch {
           client.problem = "Could not load the linked agent."
         }
       }
