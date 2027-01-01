@@ -262,7 +262,7 @@ fn reply_timeout(method: &str) -> Duration {
         Duration::from_millis(limits::WEB_WAIT_TIMEOUT_MS as u64) + REPLY_TIMEOUT
     } else if matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE) {
         TERMINALS_READ_TIMEOUT
-    } else if method == method::AGENT_PANE_OPEN {
+    } else if matches!(method, method::AGENT_PANE_OPEN | method::HARNESS_LIST) {
         HARNESS_TIMEOUT + REPLY_TIMEOUT
     } else if matches!(
         method,
@@ -359,7 +359,9 @@ mod tests {
 
     #[test]
     fn a_new_pane_or_task_is_waited_for_as_long_as_the_engine_prepares_it() {
-        assert!(reply_timeout(method::AGENT_PANE_OPEN) > Duration::from_secs(30));
+        for method in [method::AGENT_PANE_OPEN, method::HARNESS_LIST] {
+            assert!(reply_timeout(method) > Duration::from_secs(30));
+        }
         for method in [
             method::TASK_DISPATCH,
             method::TASK_CREATE,

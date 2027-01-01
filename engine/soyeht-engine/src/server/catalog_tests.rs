@@ -183,13 +183,17 @@ async fn catalog_worker_bounds_hung_disk_reads() {
     send_job(&tx, "harness.list", empty.clone(), 1, &outbox).await;
     send_job(&tx, "model.list", model, 2, &outbox).await;
     or_hang("hung scan start", arrived_rx).await.unwrap();
+    send_job(&tx, "harness.list", empty.clone(), 5, &outbox).await;
 
-    let first = next_json(&mut replies, HANG).await;
-    assert_eq!(first["id"], 1);
-    assert_eq!(first["error"]["data"]["kind"], "internal_error", "{first}");
-    let second = next_json(&mut replies, HANG).await;
-    assert_eq!(second["id"], 2);
-    assert_eq!(second["result"]["source"], "not_probed", "{second}");
+    // A list of another agent does not wait for it, and the same one shares its answer.
+    let fast = next_json(&mut replies, HANG).await;
+    assert_eq!(fast["id"], 2);
+    assert_eq!(fast["result"]["source"], "not_probed", "{fast}");
+    for id in [1, 5] {
+        let late = next_json(&mut replies, HANG).await;
+        assert_eq!(late["id"], id);
+        assert_eq!(late["error"]["data"]["kind"], "internal_error", "{late}");
+    }
 
     let shown_otherwise = serde_json::json!({"limit":32});
     send_job(&tx, "harness.list", shown_otherwise, 3, &outbox).await;
