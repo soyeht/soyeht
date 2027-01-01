@@ -284,6 +284,10 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
       }
       : nil
     let (heard, spoken) = await (hearing, voice)
+    if Task.isCancelled {
+      checks[id] = nil
+      return
+    }
     guard configurations.contains(where: { $0.id == id }) else { return }
     checks[id] = .finished([heard, spoken].compactMap { $0 })
   }

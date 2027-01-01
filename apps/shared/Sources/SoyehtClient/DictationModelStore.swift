@@ -128,6 +128,8 @@ public enum DictationModelPhase: Equatable, Sendable {
   @ObservationIgnored private var wipeOnRetry = false
   /// Cancelled runs that have not yet finished winding down.
   @ObservationIgnored private var windingDown = 0
+  /// An install asked for while a cancelled run was still winding down.
+  @ObservationIgnored private var pendingInstall = false
 
   public init(_ info: DictationModelInfo) {
     self.info = info
@@ -143,9 +145,14 @@ public enum DictationModelPhase: Equatable, Sendable {
   /// nothing while an install runs or once the model is ready. `whenReady` runs after a
   /// successful install, for example to select the engine.
   public func install(whenReady: (@MainActor () -> Void)? = nil) {
-    guard running == nil, phase != .ready else { return }
+    guard running == nil, !pendingInstall, phase != .ready else { return }
     self.whenReady = whenReady
     removalFailure = nil
+    if windingDown > 0 {
+      pendingInstall = true
+      phase = .downloading(0)
+      return
+    }
     // Retry after a failed load or a file-level download failure starts from nothing; a network
     // failure keeps partial files so the download resumes.
     if case .failed = phase, isInstalled || wipeOnRetry {
@@ -165,7 +172,8 @@ public enum DictationModelPhase: Equatable, Sendable {
   /// At launch: loads a model that is already on disk. Never downloads, so it does nothing
   /// for a model that is not installed.
   public func loadIfInstalled() {
-    guard isInstalled, running == nil, phase == .notInstalled else { return }
+    guard isInstalled, running == nil, windingDown == 0, !pendingInstall, phase == .notInstalled
+    else { return }
     guard info.isInstalled() else {
       isInstalled = false
       hasPartialFiles = info.hasFiles()
@@ -177,20 +185,22 @@ public enum DictationModelPhase: Equatable, Sendable {
   /// The person stopped the install. Files already fetched are kept, so Install resumes where
   /// it stopped; nothing is reported as a failure.
   public func cancel() {
-    guard let task = running else { return }
-    generation += 1
-    windingDown += 1
-    task.cancel()
-    running = nil
+    if let task = running {
+      generation += 1
+      windingDown += 1
+      task.cancel()
+      running = nil
+    } else if pendingInstall {
+      pendingInstall = false
+    } else {
+      return
+    }
     whenReady = nil
     wipeOnRetry = false
     isInstalled = info.isInstalled()
     // Wait for the cancelled run to end before offering partial-file removal.
     hasPartialFiles = false
     phase = .notInstalled
-    // What was stopped was the load of a model that is on disk (a Retry): load it again, or the
-    // row would say "Installed" for a model that is not loaded.
-    loadIfInstalled()
   }
 
   /// Deletes the downloaded files. Not while an install runs.
@@ -284,7 +294,15 @@ public enum DictationModelPhase: Equatable, Sendable {
       if running == nil, windingDown == 0 {
         isInstalled = info.isInstalled()
         hasPartialFiles = !isInstalled && info.hasFiles()
-        loadIfInstalled()
+        if pendingInstall {
+          pendingInstall = false
+          let callback = whenReady
+          whenReady = nil
+          phase = .notInstalled
+          install(whenReady: callback)
+        } else {
+          loadIfInstalled()
+        }
       }
       return
     }
