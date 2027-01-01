@@ -22,7 +22,8 @@ use soyeht_protocol::{
     WebCommandResult, error_code,
 };
 use std::{
-    sync::Arc,
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -155,6 +156,7 @@ impl Outcome {
 pub struct Host {
     pages: Arc<dyn Pages>,
     page_wait: Duration,
+    turns: Turns,
 }
 
 /// The engine's note in the arguments of a command: who asks, and whether it is a person's act.
@@ -197,6 +199,7 @@ impl Host {
         Self {
             pages,
             page_wait: PAGE_WAIT,
+            turns: Turns::default(),
         }
     }
 
@@ -275,6 +278,16 @@ impl Host {
         access: &Access,
         deadline: Instant,
     ) -> Result<Outcome, HostError> {
+        let _turn = if takes_turn(&params.command, &params.args) {
+            Some(self.turns.acquire(&params.pane_id, deadline, || {
+                if access.is_agents() && page.handoff().person_has_control() {
+                    return Err(Handoff::took_over());
+                }
+                Ok(())
+            })?)
+        } else {
+            None
+        };
         if access.is_agents() {
             page.handoff().agent_may_drive()?;
         }
@@ -521,5 +534,101 @@ fn clip(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
+/// Commands that move or walk the whole page take turns per pane; commands that only inspect
+/// the current state wait for nobody.
+fn takes_turn(command: &WebCommandKind, args: &Value) -> bool {
+    matches!(
+        command,
+        WebCommandKind::Navigate | WebCommandKind::Read | WebCommandKind::Scroll
+    ) || (matches!(command, WebCommandKind::Screenshot) && flag(args, "fullPage"))
+}
+
+/// Per-pane FIFO turn queue for commands that move or walk the whole page.
+#[derive(Default)]
+struct Turns {
+    state: Mutex<TurnState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct TurnState {
+    next: u64,
+    lines: HashMap<String, VecDeque<u64>>,
+}
+
+struct Turn<'a> {
+    turns: &'a Turns,
+    pane_id: String,
+    ticket: u64,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .turns
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(line) = state.lines.get_mut(&self.pane_id) {
+            if let Some(position) = line.iter().position(|&ticket| ticket == self.ticket) {
+                line.remove(position);
+            }
+            if line.is_empty() {
+                state.lines.remove(&self.pane_id);
+            }
+        }
+        self.turns.ready.notify_all();
+    }
+}
+
+impl Turns {
+    fn acquire(
+        &self,
+        pane_id: &str,
+        deadline: Instant,
+        check: impl Fn() -> Result<(), HostError>,
+    ) -> Result<Turn<'_>, HostError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.next = state.next.wrapping_add(1);
+        let ticket = state.next;
+        state
+            .lines
+            .entry(pane_id.to_owned())
+            .or_default()
+            .push_back(ticket);
+        let turn = Turn {
+            turns: self,
+            pane_id: pane_id.to_owned(),
+            ticket,
+        };
+        loop {
+            if is_front(&state, pane_id, ticket) {
+                return Ok(turn);
+            }
+            drop(state);
+            check()?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(HostError::Internal("The web command timed out."));
+            }
+            state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            (state, _) = self
+                .ready
+                .wait_timeout(state, PAGE_POLL.min(remaining))
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+fn is_front(state: &TurnState, pane_id: &str, ticket: u64) -> bool {
+    state
+        .lines
+        .get(pane_id)
+        .and_then(VecDeque::front)
+        .is_some_and(|&front| front == ticket)
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turn_tests;
