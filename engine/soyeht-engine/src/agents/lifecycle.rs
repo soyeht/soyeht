@@ -56,6 +56,12 @@ impl Core {
             "Agent process was lost before confirmation",
             self.now_ms(),
         )?;
+        super::failures::clear_no_signal(
+            id,
+            &saved.pane.state,
+            &PaneState::Recovering,
+            &mut changes,
+        );
         saved.pane.state = PaneState::Recovering;
         saved.pane.phrase = "Recovering native agent session".into();
         state.phase = Phase::Recovering;
@@ -147,6 +153,7 @@ impl Core {
         saved.pane.confidence = 1.0;
         let mut changes = Changes::default();
         if let Some(code) = instance.exit_code {
+            super::failures::clear_no_signal(id, &saved.pane.state, &PaneState::Dead, &mut changes);
             saved.pane.state = PaneState::Dead;
             saved.pane.phrase = super::failures::exit_reason(Some(i64::from(code)));
         } else if state.initialized.is_none()

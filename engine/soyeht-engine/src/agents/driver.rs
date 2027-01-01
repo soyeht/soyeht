@@ -275,7 +275,7 @@ impl Core {
         (state, saved): (&mut State, &mut crate::model::StoredPane),
         earlier: Earlier,
     ) -> Result<Changes> {
-        let was_no_signal = saved.pane.state == PaneState::NoSignal;
+        let was = saved.pane.state.clone();
         let had_active_prompt = state.active.is_some();
         let now_ms = self.now_ms();
         let timestamp = self.timestamp();
@@ -314,9 +314,7 @@ impl Core {
             };
             saved.pane.phrase = "Agent protocol resumed".into();
         }
-        if was_no_signal && saved.pane.state != PaneState::NoSignal {
-            changes.remove_attention.push(format!("{pane}:no-signal"));
-        }
+        super::failures::clear_no_signal(pane, &was, &saved.pane.state, &mut changes);
         saved.pane.source = soyeht_protocol::StateSource::Protocol;
         saved.pane.confidence = 1.0;
         Ok(changes)
@@ -671,6 +669,12 @@ impl Core {
             &Purpose::identified(&prompt.prompt_id),
             self.now_ms(),
         )?;
+        super::failures::clear_no_signal(
+            pane,
+            &saved.pane.state,
+            &PaneState::Working,
+            &mut changes,
+        );
         super::show_working(&mut saved.pane);
         self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())

@@ -142,6 +142,7 @@ pub(crate) fn cancel(
     }
     state.cancel_at_ms = Some(now_ms);
     state.cancel_sent_ms = Some(now_ms);
+    super::failures::clear_no_signal(pane, &saved.pane.state, &PaneState::Cancelling, changes);
     saved.pane.state = PaneState::Cancelling;
     saved.pane.phrase = "Cancelling agent turn".into();
     changes.outgoing.push(client::cancel(errors::invariant(

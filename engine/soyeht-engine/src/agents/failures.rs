@@ -218,6 +218,7 @@ impl Core {
             state.cancelled_for_ceiling = false;
             state.release_held_updates();
             state.phase = Phase::Faulted;
+            clear_no_signal(pane, &saved.pane.state, &PaneState::Dead, &mut changes);
             saved.pane.state = PaneState::Dead;
             saved.pane.source = StateSource::Protocol;
             saved.pane.confidence = 1.0;
@@ -319,7 +320,7 @@ impl Core {
             refuse_operation(&mut state, &mut changes, reason);
             self.commit_agent_state(pane, &state, changes)?;
         }
-        self.warn_if_progress_is_unconfirmed(pane, state, now)?;
+        self.warn_if_progress_is_unconfirmed(pane, state)?;
         Ok(true)
     }
 
@@ -379,9 +380,8 @@ impl Core {
         &mut self,
         pane: &str,
         state: super::state::State,
-        now: i64,
     ) -> Result<()> {
-        let saved = &self.pane(pane)?.stored;
+        let is_no_signal = self.pane(pane)?.stored.pane.state == PaneState::NoSignal;
         let waiting_for_non_prompt_reply = state.active.is_none()
             && (state.operation.is_some()
                 || matches!(
@@ -404,6 +404,13 @@ impl Core {
         } else {
             None
         };
+        if silent_since.is_none()
+            && let Some(agent) = self.agents.get_mut(pane)
+        {
+            // The next silence is measured from its own start, even when a clock that was set
+            // back gives it the same stamp.
+            agent.idle.waits.remove("no_signal");
+        }
         let human_question = self
             .store
             .agent_open_requests(pane)
@@ -413,12 +420,12 @@ impl Core {
         // Parsed protocol state decides whether the turn has produced output.
         // Elapsed time only escalates a non-destructive presentation; it never
         // infers activity, cancels, restarts, or otherwise acts on the turn.
-        if silent_since
-            .is_some_and(|at| now.saturating_sub(at) >= limits::NO_SIGNAL_SEC as i64 * 1000)
-            && !human_question
-            && saved.pane.state != PaneState::NoSignal
+        if silent_since.is_some_and(|at| {
+            self.wait_elapsed(pane, "no_signal", at, limits::NO_SIGNAL_SEC as i64 * 1000)
+        }) && !human_question
+            && !is_no_signal
         {
-            let mut saved = saved.clone();
+            let mut saved = self.pane(pane)?.stored.clone();
             saved.pane.state = PaneState::NoSignal;
             saved.pane.source = StateSource::Protocol;
             saved.pane.confidence = 0.0;
@@ -457,6 +464,13 @@ impl Core {
             self.commit_agent(saved, state, changes, None, json!({}))?;
         }
         Ok(())
+    }
+}
+
+/// Drops the no-signal attention notice when a pane leaves `PaneState::NoSignal`.
+pub(super) fn clear_no_signal(pane: &str, was: &PaneState, now: &PaneState, changes: &mut Changes) {
+    if *was == PaneState::NoSignal && *now != PaneState::NoSignal {
+        changes.remove_attention.push(format!("{pane}:no-signal"));
     }
 }
 
