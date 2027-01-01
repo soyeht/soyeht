@@ -104,9 +104,16 @@ pub(super) fn keep_model_and_effort(state: &mut State, previous: &Options) {
         let Some(wanted) = requested_option(previous, key).map(|old| &old.current_value) else {
             continue;
         };
+        // The previous model had this effort, and offers it once the session is back on it.
+        let with_its_model = key == "effort"
+            && requested_option(previous, "model").is_some_and(|model| {
+                state.requested_options.get("model") == Some(&model.current_value)
+                    && requested_option(&state.options, "model")
+                        .is_some_and(|now| now.current_value != model.current_value)
+            });
         let offered = requested_option(&state.options, key)
             .is_some_and(|new| state.options.request("", &new.id, wanted).is_ok());
-        if offered && !state.requested_options.contains_key(key) {
+        if (offered || with_its_model) && !state.requested_options.contains_key(key) {
             state
                 .requested_options
                 .insert(key.to_owned(), wanted.clone());
@@ -216,9 +223,8 @@ pub(crate) fn hold_mode_ceiling(
     let Some(mut ceiling) = state.mode_ceiling.take() else {
         return Ok(true);
     };
-    // A queue that stopped on a failed option applies no mode.
     let wanted = match state.requested_options.get(MODE_KEY) {
-        Some(ConfigValue::V0(mode)) if !state.initial_config_failed => Some(mode.clone()),
+        Some(ConfigValue::V0(mode)) => Some(mode.clone()),
         _ => None,
     };
     let verdict = ceiling.verdict(state, wanted.as_deref());
@@ -452,79 +458,21 @@ impl Core {
     /// own mode rather than a guessed one.
     pub fn configure_initial_agent(&mut self, pane: &str) -> Result<()> {
         let mut state = self.agent_state(pane)?;
-        let ceiling_pending = state
-            .mode_ceiling
-            .as_ref()
-            .is_some_and(ModeCeiling::pending);
-        if state.operation.is_some() || (state.initial_config_failed && !ceiling_pending) {
-            return Ok(());
-        }
         let mut changes = Changes::default();
         let generation = self.pane(pane)?.stored.pane.generation;
-        if !hold_mode_ceiling(&mut state, generation, &mut changes)? {
+        let started_at = self.timestamp();
+        let Some(within_ceiling) = apply_initial_options(
+            &mut state,
+            pane,
+            generation,
+            (&started_at, self.now_ms()),
+            &mut changes,
+        )?
+        else {
+            return Ok(());
+        };
+        if !within_ceiling {
             return self.stop_agent_above_ceiling(pane, MODE_CEILING_STOP);
-        }
-        while !state.initial_config_failed
-            && let Some((key, desired)) = state
-                .requested_options
-                .first_key_value()
-                .map(|(k, v)| (k.clone(), v.clone()))
-        {
-            let offered = requested_option(&state.options, &key).filter(|_| {
-                key != MODE_KEY
-                    || matches!(&desired, ConfigValue::V0(mode) if state.options.offers_mode(mode))
-            });
-            let Some(option) = offered.cloned() else {
-                if key == MODE_KEY {
-                    keep_harness_mode(&mut state);
-                    continue;
-                }
-                state.initial_config_failed = true;
-                changes.events.push(config_failed(
-                    pane,
-                    key,
-                    desired,
-                    "Requested selector is not offered by this session",
-                )?);
-                break;
-            };
-            if option.current_value == desired {
-                let options = state.options.clone();
-                confirmed(&mut state, options, &option.id);
-                continue;
-            }
-            match begin(
-                &mut state,
-                pane,
-                ChangeRequest {
-                    config: &option.id,
-                    value: desired.clone(),
-                    user: None,
-                    started_at: self.timestamp(),
-                    now_ms: self.now_ms(),
-                },
-                &mut changes,
-            ) {
-                Ok(Some(_)) => {
-                    state.initial_option = Some(key);
-                    break;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    changes.events.push(config_failed(
-                        pane,
-                        option.id.clone(),
-                        desired.clone(),
-                        &error.to_string(),
-                    )?);
-                    if key == MODE_KEY {
-                        refused_mode(&mut state, generation, &desired, &mut changes)?;
-                        continue;
-                    }
-                    state.initial_config_failed = true;
-                    break;
-                }
-            }
         }
         self.commit_agent(
             self.pane(pane)?.stored.clone(),
@@ -537,85 +485,109 @@ impl Core {
     }
 }
 
-#[cfg(test)]
-mod full_access_tests {
-    use super::*;
-    use crate::{agents::state::Phase, core::Core};
-    use soyeht_protocol::{ErrorKind, Role};
-
-    #[test]
-    fn only_people_may_request_full_access_for_tasks() {
-        let root =
-            std::env::temp_dir().join(format!("soyeht-full-access-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let core = Core::open(&root).unwrap();
-        for mode in ["bypassPermissions", "agent-full-access", "allow_all"] {
-            assert!(
-                core.require_person_for_full_access(&Role::Chief, [Some(mode)])
-                    .is_err()
-            );
-            assert!(
-                core.require_person_for_full_access(&Role::Agent, [None, Some(mode)])
-                    .is_err()
-            );
-            assert!(
-                core.require_person_for_full_access(&Role::HumanLocal, [Some(mode)])
-                    .is_ok()
-            );
-            assert!(
-                core.require_person_for_full_access(&Role::HumanDevice, [Some(mode)])
-                    .is_ok()
-            );
-        }
-        assert!(
-            core.require_person_for_full_access(&Role::Chief, [Some("read-only"), None])
-                .is_ok()
-        );
-        crate::test_paths::remove_after(core, root);
-    }
-
-    #[test]
-    fn config_change_is_refused_unless_session_is_ready() {
-        let change_in = |phase: Phase| {
-            let mut state = crate::agents::state::tests::state();
-            state.phase = phase;
-            state.session_id = Some("session-1".into());
-            state.options = Options::from_response(&json!({"configOptions": [{"id": "model",
-                "name": "Model", "category": "model", "type": "select", "currentValue": "a",
-                "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]}))
-            .unwrap();
-            let request = ChangeRequest {
-                config: "model",
-                value: ConfigValue::V0("b".into()),
-                user: None,
-                started_at: "now".into(),
-                now_ms: 1,
-            };
-            let mut changes = Changes::default();
-            let answer = begin(&mut state, "agent", request, &mut changes);
-            (answer, state.operation.is_some(), changes.outgoing.len())
-        };
-        for phase in [
-            Phase::Initializing,
-            Phase::ProbeNew,
-            Phase::ProbeList,
-            Phase::ProbeLoad,
-            Phase::ProbeConfig,
-            Phase::RestartAfterProbe,
-            Phase::Opening,
-            Phase::Loading,
-            Phase::NeedsLogin,
-            Phase::Recovering,
-            Phase::Faulted,
-        ] {
-            let (answer, pending, sent) = change_in(phase.clone());
-            let error = answer.unwrap_err();
-            assert_eq!(errors::kind(&error), ErrorKind::PaneBusy, "{phase:?}");
-            assert_eq!(error.to_string(), "Agent session is not ready", "{phase:?}");
-            assert_eq!((pending, sent), (false, 0), "{phase:?}");
-        }
-        let (answer, pending, sent) = change_in(Phase::Ready);
-        assert!(answer.unwrap().is_some());
-        assert_eq!((pending, sent), (true, 1));
-    }
+/// The next queued option: the effort last, for it is the model that offers it. A queue that
+/// stopped on a failed option still applies the mode, which keeps an agent below its ceiling.
+fn next_requested_option(state: &State) -> Option<(String, ConfigValue)> {
+    state
+        .requested_options
+        .iter()
+        .filter(|(key, _)| !state.initial_config_failed || *key == MODE_KEY)
+        .min_by_key(|(key, _)| *key == "effort")
+        .map(|(key, value)| (key.clone(), value.clone()))
 }
+
+/// Asks for what is queued, one request at a time. `None` while the agent can take no change,
+/// `Some(false)` when it is above its ceiling and has no mode to go down to.
+fn apply_initial_options(
+    state: &mut State,
+    pane: &str,
+    generation: u32,
+    (started_at, now_ms): (&str, i64),
+    changes: &mut Changes,
+) -> Result<Option<bool>> {
+    let ceiling_pending = state
+        .mode_ceiling
+        .as_ref()
+        .is_some_and(ModeCeiling::pending);
+    if state.operation.is_some()
+        || state.cancel_at_ms.is_some()
+        || state.phase != Phase::Ready
+        || state.session_id.is_none()
+        || (state.initial_config_failed && !ceiling_pending)
+    {
+        return Ok(None);
+    }
+    if !hold_mode_ceiling(state, generation, changes)? {
+        return Ok(Some(false));
+    }
+    while let Some((key, desired)) = next_requested_option(state) {
+        let offered = requested_option(&state.options, &key).filter(|option| match key.as_str() {
+            MODE_KEY => {
+                matches!(&desired, ConfigValue::V0(mode) if state.options.offers_mode(mode))
+            }
+            "effort" => state.options.request("", &option.id, &desired).is_ok(),
+            _ => true,
+        });
+        let Some(option) = offered.cloned() else {
+            if key == MODE_KEY {
+                keep_harness_mode(state);
+                continue;
+            }
+            // The effort is asked for last, so the model in use is the one that does not offer it:
+            // it is told, and the prompts that wait go on.
+            if key == "effort" {
+                state.requested_options.remove(&key);
+            } else {
+                state.initial_config_failed = true;
+            }
+            changes.events.push(config_failed(
+                pane,
+                key,
+                desired,
+                "Requested selector is not offered by this session",
+            )?);
+            continue;
+        };
+        if option.current_value == desired {
+            let options = state.options.clone();
+            confirmed(state, options, &option.id);
+            continue;
+        }
+        match begin(
+            state,
+            pane,
+            ChangeRequest {
+                config: &option.id,
+                value: desired.clone(),
+                user: None,
+                started_at: started_at.into(),
+                now_ms,
+            },
+            changes,
+        ) {
+            Ok(Some(_)) => {
+                state.initial_option = Some(key);
+                break;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                changes.events.push(config_failed(
+                    pane,
+                    option.id.clone(),
+                    desired.clone(),
+                    &error.to_string(),
+                )?);
+                if key == MODE_KEY {
+                    refused_mode(state, generation, &desired, changes)?;
+                    continue;
+                }
+                state.initial_config_failed = true;
+                break;
+            }
+        }
+    }
+    Ok(Some(true))
+}
+
+#[cfg(test)]
+mod full_access_tests;
