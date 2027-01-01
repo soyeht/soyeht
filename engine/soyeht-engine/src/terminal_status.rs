@@ -364,8 +364,8 @@ fn show(pane: &mut Pane, shown: Shown) {
 }
 
 /// Reports live in memory only: an open terminal restored with an OSC state shows nothing until
-/// the harness reports again (contract 05, section 3.1).
-pub(crate) fn clear_restored(stored: &mut StoredPane) -> bool {
+/// the harness reports again (contract 05, section 3.1). So does one whose harness ended.
+pub(crate) fn clear_reported(stored: &mut StoredPane) -> bool {
     if stored.closed
         || stored.pane.mode != PaneMode::Terminal
         || stored.pane.source != StateSource::Osc
@@ -416,6 +416,15 @@ pub(crate) fn take_reports(
     show_status(core, id)?;
     crate::rendered_view::inbox::reported(core, id);
     Ok(())
+}
+
+/// Whether the read of the foreground numbered `read` is still current for `id`.
+pub(crate) fn is_current_read(core: &Core, id: &str, instance_id: &str, read: u64) -> bool {
+    core.terminal_status()
+        .trackers
+        .get(id)
+        .filter(|tracker| tracker.instance_id == instance_id)
+        .is_none_or(|tracker| read >= tracker.read)
 }
 
 /// Takes in what the read of the foreground numbered `read` found in the pane. `false` when a

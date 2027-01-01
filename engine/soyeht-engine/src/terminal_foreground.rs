@@ -59,8 +59,10 @@ const SCAN_FAILED: &str = "engine.foreground_scan_failed";
 pub(crate) struct Service {
     /// When the last coalesced scan started, in the engine's clock.
     started_ms: Option<i64>,
-    /// When the last scan that left no pane that printed unread was applied.
-    scanned_ms: Option<i64>,
+    /// The number of the newest scan that started.
+    newest: u64,
+    /// When the last scan that left no pane that printed unread started.
+    scanned: Option<i64>,
     /// The terminal panes that printed since they were last read.
     printed: BTreeSet<String>,
     /// The pane the last scan with no room for all ended at: the next one starts after it.
@@ -95,6 +97,8 @@ pub(crate) struct Target {
 pub(crate) struct Scan {
     /// Its place among the scans and the reports of the harnesses, in the order they came.
     number: u64,
+    /// When the scan started, in the engine's clock.
+    started_ms: i64,
     /// Whether it leaves no pane that printed unread, so that every harness is known after it.
     whole: bool,
     supervisor: Supervisor,
@@ -177,6 +181,7 @@ struct Found {
 /// What a scan read.
 pub(crate) struct Scanned {
     number: u64,
+    started_ms: i64,
     whole: bool,
     found: Vec<Found>,
     /// Panes whose programs were truncated or omitted for room and still need a scan.
@@ -263,6 +268,7 @@ impl Scan {
         let probed_shells = shell::probe(&self.shells_to_probe);
         Ok(Scanned {
             number: self.number,
+            started_ms: self.started_ms,
             whole: self.whole,
             found,
             retry,
@@ -401,12 +407,15 @@ impl Core {
         }
         // The marks of what is about to be read go now, not when the answer is applied: output
         // that arrives while the scan is in flight is a mark for the next one.
+        let number = self.terminal_status_mut().number_read();
         let foreground = self.foreground_mut();
+        foreground.newest = number;
         for target in &targets {
             foreground.printed.remove(&target.pane_id);
         }
         Ok(Some(Scan {
-            number: self.terminal_status_mut().number_read(),
+            number,
+            started_ms: self.now_ms(),
             whole,
             supervisor,
             targets,
@@ -509,6 +518,7 @@ impl Core {
     ) -> Result<()> {
         let Scanned {
             number,
+            started_ms,
             whole,
             found,
             retry,
@@ -532,8 +542,15 @@ impl Core {
                 self.foreground_mut().last = last;
             }
         }
-        if whole && retry.is_empty() {
-            self.foreground_mut().scanned_ms = Some(self.now_ms());
+        let foreground = self.foreground();
+        // A terminal of this scan that prints on was read; one outside it may run another program.
+        let missed = foreground
+            .printed
+            .iter()
+            .any(|id| !ids.contains(id) && self.can_be_read(id));
+        // One that started later took marks this one knows nothing of.
+        if whole && retry.is_empty() && !missed && foreground.newest == number {
+            self.foreground_mut().scanned = Some(started_ms);
         }
         let mut notified = BTreeSet::new();
         for Found {
@@ -550,23 +567,26 @@ impl Core {
                 continue;
             }
             let (harness, front) = harness.unzip();
-            let before = terminal_status::live_report(self, &pane_id);
             // The answer of a scan that a later one overtook is out of date.
-            if terminal_status::take_front(self, &pane_id, &instance_id, number, front)? {
-                let packaged = packaged.map(|packaged| Process::new(&instance_id, packaged));
-                let known = self.foreground_mut().versions.seen(&pane_id, packaged);
-                let harness = harness.map(|harness| TerminalHarness {
-                    version: harness.version.or(known),
-                    ..harness
-                });
-                self.set_terminal_harness(&pane_id, harness)?;
-                package::read_version(self, &pane_id);
-                // A waiting message asks for the harness, its report and its shell: all are known.
-                if probed || terminal_status::live_report(self, &pane_id) != before {
-                    rendered_view::inbox::reported(self, &pane_id);
-                    terminal_inbox::reason_changed(self, &pane_id);
-                    notified.insert(pane_id);
-                }
+            if !terminal_status::is_current_read(self, &pane_id, &instance_id, number) {
+                continue;
+            }
+            let packaged = packaged.map(|packaged| Process::new(&instance_id, packaged));
+            let known = self.foreground_mut().versions.seen(&pane_id, packaged);
+            let harness = harness.map(|harness| TerminalHarness {
+                version: harness.version.or(known),
+                ..harness
+            });
+            let harness_changed = self.save_terminal_harness(&pane_id, harness)?;
+            let before = terminal_status::live_report(self, &pane_id);
+            terminal_status::take_front(self, &pane_id, &instance_id, number, front)?;
+            package::read_version(self, &pane_id);
+            // A waiting message asks for the harness, its report and its shell: all are known.
+            let report_changed = terminal_status::live_report(self, &pane_id) != before;
+            if harness_changed || probed || report_changed {
+                rendered_view::inbox::reported(self, &pane_id);
+                terminal_inbox::reason_changed(self, &pane_id);
+                notified.insert(pane_id);
             }
         }
         if !probed_paths.is_empty() {
@@ -590,15 +610,30 @@ impl Core {
         Ok(())
     }
 
-    /// Records the harness of a pane, and tells the apps when it changed.
-    fn set_terminal_harness(&mut self, id: &str, harness: Option<TerminalHarness>) -> Result<()> {
+    /// Persists the harness of a pane without emitting message reasons yet. The state a harness
+    /// reported goes with it, so that no status is shown without its harness.
+    fn save_terminal_harness(
+        &mut self,
+        id: &str,
+        harness: Option<TerminalHarness>,
+    ) -> Result<bool> {
         let mut saved = self.pane(id)?.stored.clone();
         if saved.pane.terminal_harness == harness {
-            return Ok(());
+            return Ok(false);
+        }
+        if harness.is_none() {
+            terminal_status::clear_reported(&mut saved);
         }
         saved.pane.terminal_harness = harness;
         self.save_pane(id, saved, "terminal-harness", Vec::new())?;
-        terminal_inbox::reason_changed(self, id);
+        Ok(true)
+    }
+
+    /// Records the harness of a pane, and tells the apps when it changed.
+    fn set_terminal_harness(&mut self, id: &str, harness: Option<TerminalHarness>) -> Result<()> {
+        if self.save_terminal_harness(id, harness)? {
+            terminal_inbox::reason_changed(self, id);
+        }
         Ok(())
     }
 
@@ -643,7 +678,7 @@ impl Core {
         let now = self.now_ms();
         let fresh = self
             .foreground()
-            .scanned_ms
+            .scanned
             .is_some_and(|at| within_ms(now, at, FRESH_MS))
             && shell::all_asked(self);
         let scan = if fresh {
@@ -654,7 +689,7 @@ impl Core {
         let Some(mut scan) = scan else {
             return answer(self);
         };
-        attach_shell_probes(self, &mut scan);
+        scan.shells_to_probe = shell::unprobed_live(self);
         let used = scan.supervisor.clone();
         let ids: Vec<String> = scan
             .targets
