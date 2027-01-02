@@ -34,7 +34,7 @@ final class TerminalOutputSinks {
     }
   }
 
-  /// Whether another surface held the sink, as `claim` says of a pane's.
+  /// Whether the surface did not hold the sink already, as `claim` says of a pane's.
   func claimSelected(
     owner: AnyObject, sizes: Sizes?, sink: @escaping (Data, Bool) -> Void
   ) -> Bool {
@@ -42,7 +42,7 @@ final class TerminalOutputSinks {
     defer { selectedOwner = ObjectIdentifier(owner) }
     selectedSizes = sizes
     selectedSink = sink
-    return held != nil && held != ObjectIdentifier(owner)
+    return held != ObjectIdentifier(owner)
   }
 
   func releaseSelected(owner: AnyObject) {
@@ -52,13 +52,13 @@ final class TerminalOutputSinks {
     selectedSink = nil
   }
 
-  /// Whether another surface held the pane's sink.
+  /// Whether the surface did not hold the pane's sink already.
   func claim(
     paneId: String, owner: AnyObject, sizes: Sizes?, sink: @escaping (Data, Bool) -> Void
   ) -> Bool {
     let claimed = Target(owner: ObjectIdentifier(owner), sink: sink, sizes: sizes)
     let held = targets.updateValue(claimed, forKey: paneId)?.owner
-    return held != nil && held != claimed.owner
+    return held != claimed.owner
   }
 
   func tell(_ size: TerminalOutputSize, paneId: String, selectedPaneId: String?) {

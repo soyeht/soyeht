@@ -22,7 +22,9 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   private var sizeMode: TerminalSizeMode
   /// The pane this screen sizes by claim (contract 28, section 6) instead of `pane.resize`.
   private var claimedPane: String?
-  private var requestedSize: (grid: TerminalGrid, at: ContinuousClock.Instant)?
+  /// The size this screen has room for, whatever size the pane is drawn at now.
+  private var naturalGrid: TerminalGrid?
+  private(set) var requestedSize: (grid: TerminalGrid, at: ContinuousClock.Instant)?
   /// How long a size asked of the engine is waited for before the pane's size is trusted again.
   private static let requestGrace = Duration.seconds(2)
 
@@ -144,12 +146,19 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
     let revision = "\(pane.paneId):\(connectionRevision)"
     let heldElsewhere = isHeldElsewhere(pane)
     let hasRealSize = view.bounds.width > 0 && view.bounds.height > 0
+    let terminalGrid = TerminalGrid(cols: terminal.cols, rows: terminal.rows)
+    if naturalGrid == nil, hasRealSize, terminalGrid.isUsable { naturalGrid = terminalGrid }
+    let announced = selection == revision
+    let local = !heldElsewhere && !announced ? (naturalGrid ?? terminalGrid) : terminalGrid
     let action = TerminalSizePolicy.reconcile(
-      mode: sizeMode, pane: grid(of: pane),
-      local: TerminalGrid(cols: terminal.cols, rows: terminal.rows),
-      announced: selection == revision, requestInFlight: requestInFlight(for: pane),
+      mode: sizeMode, pane: grid(of: pane), local: local,
+      announced: announced, requestInFlight: requestInFlight(for: pane),
       heldElsewhere: heldElsewhere, hasRealSize: hasRealSize)
-    if hasRealSize || sizeMode == .followMac || heldElsewhere { selection = revision }
+    // A claim another device's hold kept from being made is made when that hold ends.
+    let defersClaim = heldElsewhere && sizeMode == .fitThisScreen && claimedPane != nil
+    if !defersClaim, hasRealSize || sizeMode == .followMac || heldElsewhere {
+      selection = revision
+    }
     #if os(macOS)
       // Output that arrived for the old grid is read on it.
       if case .adopt = action { (view as? TerminalSurface)?.flushOutput() }
@@ -158,7 +167,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   }
 
   private func isHeldElsewhere(_ pane: Pane?) -> Bool {
-    claimedPane == nil && pane?.sizedBy != nil
+    client.paneSizeHeldElsewhere(pane)
   }
 
   private func grid(of pane: Pane) -> TerminalGrid {
@@ -216,10 +225,12 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
     // A size the view takes while it draws a history is that of the history, and no pane has it. A
     // program that sets its own terminal to 80 or 132 columns is asked of the engine as before.
     guard !applyingRemoteSize, drawnHistory(of: source)?.isDrawing != true else { return }
+    let natural = TerminalGrid(cols: newCols, rows: newRows)
+    if natural.isUsable { naturalGrid = natural }
     let pane = representedPane
     let action = TerminalSizePolicy.layoutChanged(
       mode: sizeMode, pane: pane.map(grid(of:)),
-      natural: TerminalGrid(cols: newCols, rows: newRows),
+      natural: natural,
       heldElsewhere: isHeldElsewhere(pane))
     if case .request = action, client.connected, let pane {
       selection = "\(pane.paneId):\(client.connectionRevision)"
