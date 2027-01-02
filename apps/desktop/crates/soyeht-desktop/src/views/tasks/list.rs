@@ -8,7 +8,7 @@ use crate::{
     theme::{Palette, desktop, layout, space, type_scale},
     views::{
         prelude::*,
-        ui::{mono_note, rule, tab_stop},
+        ui::{fade_frame, mono_note, rule, tab_stop},
     },
 };
 use soyeht_client::tasks;
@@ -82,16 +82,31 @@ impl Workbench {
             .chrome_bold(type_scale::MICRO)
             .text_color(rgb(palette.muted))
             .children(COLUMNS.map(|(name, width)| cell(width).child(name)));
-        column()
+        // The table keeps its width: a narrower panel scrolls it, and its ends fade where more is
+        // out of sight.
+        let table = column()
             .id("task-list")
-            .flex_1()
-            .min_h_0()
-            .min_w(px(layout::TASK_LIST_MINIMUM_WIDTH))
+            .debug_selector(|| "task-list".to_owned())
+            .size_full()
             .overflow_scroll()
-            .child(header)
-            .child(rule(palette.well, desktop::HAIRLINE))
-            .children(groups)
-            .into_any_element()
+            .track_scroll(&self.stage.list_scroll)
+            .child(
+                column()
+                    .flex_none()
+                    .w_full()
+                    .min_w(px(layout::TASK_LIST_MINIMUM_WIDTH))
+                    .child(header)
+                    .child(rule(palette.well, desktop::HAIRLINE))
+                    .children(groups),
+            );
+        fade_frame(
+            table,
+            &self.stage.list_scroll,
+            palette,
+            crate::views::ground::Ground::Face,
+        )
+        .min_h_0()
+        .into_any_element()
     }
 
     fn list_row(
