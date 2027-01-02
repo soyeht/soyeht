@@ -402,11 +402,11 @@ pub fn pane_card_shell(palette: &Palette) -> Div {
 }
 
 /// The bar at the top of a pane card, `height` tall, for its title and buttons. Its text starts
-/// where the pane's body starts (`CARD_PADDING`), so a pane has one left inset.
+/// where the pane's body starts (`CARD_PADDING`), so a pane has one left inset. It sets no
+/// `min_w_0`: with it GPUI measures the texts of the bar with no room first (see `cut`).
 pub fn header_bar(height: f32) -> Div {
     row()
         .h(px(height))
-        .min_w_0()
         .flex_none()
         .px(px(pane_interior::CARD_PADDING))
         .gap(px(space::X7))
@@ -420,6 +420,19 @@ pub fn control_band(palette: &Palette) -> Div {
         .px(px(space::X10))
         .py(px(space::X6))
         .gap(px(space::X6))
+}
+
+/// One line of text, as wide as it needs to be and cut with an ellipsis where there is less room.
+/// GPUI keeps the first size it measured of a text that may be cut: one that a pass measured with
+/// no room stays at its ellipsis. So an unseen copy that is never cut gives the size.
+pub fn cut(text: impl Into<SharedString>) -> Div {
+    let text = text.into();
+    let size = div().overflow_hidden().whitespace_nowrap().invisible();
+    div()
+        .relative()
+        .min_w_0()
+        .child(size.child(text.clone()))
+        .child(div().absolute().inset_0().truncate().child(text))
 }
 
 /// Small mono type in bold: a path, the name of a place, a toggle.

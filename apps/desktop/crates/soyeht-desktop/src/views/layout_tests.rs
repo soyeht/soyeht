@@ -472,6 +472,21 @@ fn a_narrow_pane_header_keeps_split_more_and_close_inside_the_pane(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_pane_with_room_shows_its_whole_name(cx: &mut TestAppContext) {
+    let widths = ["S", "Shell"].map(|name| {
+        let mut snapshot = testing::snapshot("terminal");
+        snapshot.panes[0].name = name.into();
+        let workbench = told(cx, vec![Event::Connected(snapshot)]);
+        let window = testing::draw(cx, &workbench);
+        let title = window
+            .debug_bounds("pane-title")
+            .expect("the name is drawn");
+        title.size.width
+    });
+    assert!(widths[1] > widths[0], "the name is cut: {widths:?}");
+}
+
+#[gpui::test]
 fn the_top_bar_keeps_window_controls_inside_a_640_window(cx: &mut TestAppContext) {
     use super::window_controls::Control;
     use crate::theme::space;

@@ -17,7 +17,7 @@ use crate::{
         agent::pill,
         controls::flat_block,
         prelude::*,
-        ui::{bounds_probe, empty_state, hint, mono_label, select_box},
+        ui::{bounds_probe, cut, empty_state, hint, mono_label, select_box},
     },
 };
 use soyeht_client::{
@@ -157,7 +157,6 @@ impl Workbench {
         };
         let title = SharedString::from(format!("tasks \u{b7} {name}"));
         row()
-            .min_w_0()
             .gap(px(space::X7))
             .px(px(space::X12))
             .py(px(space::X6))
@@ -173,9 +172,8 @@ impl Workbench {
                 mono_label()
                     .id("tasks-title")
                     .min_w_0()
-                    .truncate()
                     .tooltip(hint(title.clone(), palette))
-                    .child(title),
+                    .child(cut(title)),
             )
             .child(spacer())
             .child(

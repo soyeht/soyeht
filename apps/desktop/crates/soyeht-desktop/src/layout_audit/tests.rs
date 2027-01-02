@@ -61,6 +61,25 @@ fn lines_read(frame: &Frame) -> Vec<String> {
         .collect()
 }
 
+/// The texts that were cut down to their ellipsis, each told by what is level with it: a cut text
+/// has a clip of its own.
+fn only_dots(frame: &Frame) -> Vec<String> {
+    let alone = |mask| (frame.marks.iter().filter(|other| other.mask == mask)).count() == 1;
+    (0..frame.marks.len())
+        .filter(|index| frame.glyphs[*index] == Some('\u{2026}'))
+        .filter(|index| alone(frame.marks[*index].mask))
+        .map(|index| {
+            let at = frame.marks[index].rect;
+            let mut level: Vec<(f32, char)> = (frame.marks.iter().zip(&frame.glyphs))
+                .filter(|(mark, _)| mark.rect.y < at.bottom() && at.y < mark.rect.bottom())
+                .filter_map(|(mark, glyph)| Some((mark.rect.x, (*glyph)?)))
+                .collect();
+            level.sort_by(|a, b| a.0.total_cmp(&b.0));
+            level.into_iter().map(|(_, glyph)| glyph).collect()
+        })
+        .collect()
+}
+
 /// The text a mark belongs to, for a finding to say where it is: the marks on its line that run
 /// into it, left to right.
 fn line_of(frame: &Frame, index: usize) -> String {
@@ -162,6 +181,12 @@ fn audit(size: (f32, f32)) -> Vec<String> {
                         frame.panes.len(),
                         scene.bodies
                     ));
+                }
+                // With this much room a name is cut at its end at most, never down to its dots.
+                if size.0 >= 1000.0 {
+                    report.extend(only_dots(&frame).iter().map(|line| {
+                        format!("{}: {line:?} has a text with only its ellipsis", scene.name)
+                    }));
                 }
                 // The smallest window scrolls a long menu, as it does its panes.
                 if size.0 >= 1000.0 && !scene.shows.is_empty() {

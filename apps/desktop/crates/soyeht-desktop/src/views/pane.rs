@@ -8,7 +8,7 @@ use super::{
     pane_questions::{close_question_strip, on_its_way, question_line},
     race_keep,
     terminal_harness::running_harness,
-    ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
+    ui::{OwnPress, Typeface, column, cut, header_bar, hint, icon, id, pane_card_shell, row, rule},
 };
 use crate::{
     agent_keys::{pane_strip_keys, workspace_strip_keys, wrap_question_strip},
@@ -305,8 +305,7 @@ impl Workbench {
             .children(buttons)
     }
 
-    /// The pane's name, which a double click turns into a field to rename it in. The title gives
-    /// way first, so the header buttons always fit a narrow pane.
+    /// The pane's name: a double click renames it, and it gives way before the header's buttons.
     fn pane_title(
         &mut self,
         palette: &'static Palette,
@@ -332,6 +331,7 @@ impl Workbench {
         let name = pane.name.clone();
         title
             .id(id("pane-title", &pane.pane_id))
+            .debug_selector(|| "pane-title".to_owned())
             .truncate()
             .tooltip(hint("Double-click to rename", palette))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -646,12 +646,7 @@ fn ticker_line(
         )
         // The time gives way after the line does, and ends in an ellipsis: a header too narrow
         // for the name, the status and the buttons never draws one text over another.
-        .children(elapsed.map(|elapsed| {
-            div()
-                .min_w_0()
-                .truncate()
-                .child(SharedString::from(format!("\u{b7} {elapsed}")))
-        }))
+        .children(elapsed.map(|elapsed| cut(format!("\u{b7} {elapsed}"))))
         .into_any_element()
 }
 

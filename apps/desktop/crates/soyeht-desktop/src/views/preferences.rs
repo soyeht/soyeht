@@ -140,6 +140,7 @@ impl Workbench {
             .w(px(preferences::SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
+            .rounded_l(px(radius::PANEL))
             .bg(rgb(palette.canvas))
             .border_r_1()
             .border_color(rgb(palette.well))
