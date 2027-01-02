@@ -117,8 +117,8 @@ extension EngineClient {
   /// After a snapshot: a window on a workspace that is gone moves to its nearest survivor in the
   /// order it was in before, by the rule of a close. A window on a workspace then keeps it,
   /// whatever the engine has in focus. One being placed (a first connection, or nothing it was on
-  /// survives) opens on that focus.
-  func settleWindowWorkspace(previousOrder: [String], engineFocus: String?) {
+  /// survives) opens on that focus, which names no pane in a workspace that has none.
+  func settleWindowWorkspace(previousOrder: [String], engineFocus: ClientFocus?) {
     let listed = Set(workspaces.map(\.workspaceId))
     if let shown = windowWorkspaceId, !listed.contains(shown) {
       let next = WorkspaceTabStripPolicy.selectionAfterClosing(
@@ -131,8 +131,14 @@ extension EngineClient {
     if let shown = windowWorkspaceId {
       selected = selection(in: shown, keeping: selected)
     } else if !panes.contains(where: { $0.paneId == selected }) {
-      let focused = panes.first { $0.paneId == engineFocus }?.paneId
-      selected = focused ?? panes.first.flatMap { paneToReturnTo(in: $0.workspaceId)?.paneId }
+      if let focused = panes.first(where: { $0.paneId == engineFocus?.paneId }) {
+        selected = focused.paneId
+      } else if let focused = engineFocus?.workspaceId, listed.contains(focused) {
+        windowWorkspaceId = focused
+        selected = paneToReturnTo(in: focused)?.paneId
+      } else {
+        selected = panes.first.flatMap { paneToReturnTo(in: $0.workspaceId)?.paneId }
+      }
     }
     if selected != selectedPaneId { selectedPaneId = selected }
     pinWindowWorkspace()

@@ -182,20 +182,20 @@ impl AgentView {
         (&self.messages[hidden..], hidden)
     }
 
-    /// What the header's ticker says, newest first: the plan step in progress with the latest tool
-    /// call, the tool calls before it, then the session's title. An entry that an earlier one
-    /// already says is left out, so the same file read twice is told once. `root` is the folder of
-    /// the pane's workspace, which paths are shown against.
-    pub fn ticker(&self, title: Option<&str>, root: Option<&Path>) -> Vec<String> {
+    /// What the header's ticker says, newest first: the plan step in progress (while the turn runs)
+    /// with the latest tool call, the tool calls before it, then the session's title. An entry that
+    /// an earlier one already says is left out, so the same file read twice is told once. `root` is
+    /// the folder of the pane's workspace, which paths are shown against.
+    pub fn ticker(&self, pane: &Pane, root: Option<&Path>) -> Vec<String> {
         let tools: Vec<&ToolCall> = self.tools().collect();
         let mut items = Vec::new();
         let mut now = Vec::new();
-        if let Some(plan) = self
-            .latest_turn()
-            .iter()
-            .rev()
-            .find(|message| message.kind == TranscriptKind::Plan)
-            .and_then(|message| message.plan.as_ref())
+        if pane.state.is_turn_running()
+            && let Some(plan) = self
+                .latest_turn()
+                .rev()
+                .find(|message| message.kind == TranscriptKind::Plan)
+                .and_then(|message| message.plan.as_ref())
         {
             let step = plan
                 .iter()
@@ -226,7 +226,11 @@ impl AgentView {
                 .map(|tool| action::describe(tool, root)),
         );
         // The title is the agent's own words, in Markdown like its replies.
-        let title = title.map(plain_line).filter(|title| !title.is_empty());
+        let title = pane
+            .title
+            .as_deref()
+            .map(plain_line)
+            .filter(|title| !title.is_empty());
         items.extend(title);
         let mut told: Vec<String> = Vec::new();
         for item in items {
@@ -238,12 +242,18 @@ impl AgentView {
     }
 
     /// The messages since the person's last prompt. An earlier turn's tool calls and plan say
-    /// nothing about what the agent is doing now, so a new turn starts the ticker clean.
-    fn latest_turn(&self) -> &[TranscriptMessage] {
+    /// nothing about what the agent is doing now, so a new turn starts the ticker clean. What a
+    /// subagent does is told under its own row, never as the agent's work.
+    fn latest_turn(&self) -> impl DoubleEndedIterator<Item = &TranscriptMessage> {
+        let own = |message: &&TranscriptMessage| message.subagent_id.is_none();
         let start = self.messages.iter().rposition(|message| {
-            message.role == TranscriptRole::User && message.kind == TranscriptKind::Message
+            own(&message)
+                && message.role == TranscriptRole::User
+                && message.kind == TranscriptKind::Message
         });
-        &self.messages[start.map_or(0, |index| index + 1)..]
+        self.messages[start.map_or(0, |index| index + 1)..]
+            .iter()
+            .filter(own)
     }
 
     /// The latest turn's tool calls, newest first, for callers that list more than the current
@@ -252,7 +262,6 @@ impl AgentView {
     pub fn tools(&self) -> impl Iterator<Item = &ToolCall> {
         let mut recovered = false;
         self.latest_turn()
-            .iter()
             .rev()
             .filter_map(|message| message.tool.as_ref())
             .filter(move |tool| {

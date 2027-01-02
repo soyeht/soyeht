@@ -74,11 +74,9 @@ private struct PhoneWorkspaceActions: ViewModifier {
       .onChange(of: action) { _, next in
         switch next {
         case .closePane(let id):
-          action = nil
-          askToClosePane(id)
+          if !askToClosePane(id) { action = nil }
         case .closeWorkspace(let id):
-          action = nil
-          askToCloseWorkspace(id)
+          if !askToCloseWorkspace(id) { action = nil }
         case .renameWorkspace:
           if let workspace = workspaceToRename {
             newName =
@@ -93,6 +91,12 @@ private struct PhoneWorkspaceActions: ViewModifier {
       }
       .onChange(of: workspaceToRename != nil) { wasOpen, isOpen in
         if wasOpen, !isOpen { clearIfRenaming() }
+      }
+      .onChange(of: paneToClose != nil) { wasOpen, isOpen in
+        if wasOpen, !isOpen, case .closePane = action { action = nil }
+      }
+      .onChange(of: workspaceToClose != nil) { wasOpen, isOpen in
+        if wasOpen, !isOpen, case .closeWorkspace = action { action = nil }
       }
   }
 
@@ -147,24 +151,28 @@ private struct PhoneWorkspaceActions: ViewModifier {
       set: { if !$0 { client.problem = nil } })
   }
 
-  private func askToClosePane(_ paneId: String) {
-    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(paneId)) else { return }
+  private func askToClosePane(_ paneId: String) -> Bool {
+    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(paneId)) else {
+      return false
+    }
     if let question = client.closeConfirmation(forPane: paneId) {
       paneToClose = AskedClose(id: paneId, question: question)
-    } else {
-      closePane(paneId, answered: nil)
+      return true
     }
+    closePane(paneId, answered: nil)
+    return false
   }
 
-  private func askToCloseWorkspace(_ workspaceId: String) {
+  private func askToCloseWorkspace(_ workspaceId: String) -> Bool {
     guard !client.actionsInFlight.contains(EngineClient.closeWorkspaceKey(workspaceId)) else {
-      return
+      return false
     }
     if let question = client.closeConfirmation(forWorkspace: workspaceId) {
       workspaceToClose = AskedClose(id: workspaceId, question: question)
-    } else {
-      closeWorkspace(workspaceId, answered: nil)
+      return true
     }
+    closeWorkspace(workspaceId, answered: nil)
+    return false
   }
 
   private func closePane(_ paneId: String, answered question: CloseConfirmation?) {

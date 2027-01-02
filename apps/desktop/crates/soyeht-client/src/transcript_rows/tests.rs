@@ -299,12 +299,13 @@ fn entries_that_draw_no_row_take_no_room() {
             })
             .collect(),
     );
-    rows.absorb(&vec![(WIDTH, ROW); drawn.len()]);
+    // As in the app: the entries are built, and so marked, before the frame has a width.
     for (at, row) in keys.iter().enumerate() {
         if at % 3 == 2 {
             rows.mark_absent(&row.key, row.fingerprint);
         }
     }
+    rows.absorb(&vec![(WIDTH, ROW); drawn.len()]);
     assert!(first.iter().any(Option::is_some));
     let plan = rows.plan(&keys, at_bottom(), GAP, 1);
     let built_rows: Vec<usize> = (0..200)

@@ -309,7 +309,7 @@ fn reconnectable(error: &Error) -> bool {
     !is_timeout(error)
         && matches!(
             error,
-            Error::Io(_) | Error::Protocol(_) | Error::UnexpectedFrame
+            Error::Io(_) | Error::Protocol(soyeht_protocol::Error::Io(_)) | Error::UnexpectedFrame
         )
 }
 
@@ -414,14 +414,10 @@ mod tests {
     fn a_broken_answer_is_not_read_as_the_start_of_the_next() {
         let (directory, socket, listener) = bind_temp_socket("mcp-desync");
         let server = thread::spawn(move || {
-            // The client asks once more on a new connection: that answer is broken as well.
-            let broken = [(); 2].map(|()| {
-                let mut stream = accept_client(&listener);
-                let request: Value = read_json(&mut stream).unwrap().unwrap();
-                let never_sent = "00112233-4455-4677-8899-aabbccddeeff";
-                answer_image(&mut stream, &request["id"], never_sent);
-                stream
-            });
+            let mut broken = accept_client(&listener);
+            let request: Value = read_json(&mut broken).unwrap().unwrap();
+            let never_sent = "00112233-4455-4677-8899-aabbccddeeff";
+            answer_image(&mut broken, &request["id"], never_sent);
             answer_a_list_on_a_new_connection(&listener);
             drop(broken);
         });
@@ -562,6 +558,32 @@ mod tests {
         ask_for_a_list(client, server, &directory);
     }
 
+    #[test]
+    fn protocol_mismatch_is_not_retried() {
+        let (directory, socket, listener) = bind_temp_socket("mcp-proto");
+        let server = thread::spawn(move || {
+            drop(accept_client_version(
+                &listener,
+                soyeht_protocol::limits::PROTOCOL_VERSION + 1,
+            ));
+        });
+        let error = Client::dial_after(&[10, 10], &socket, "secret")
+            .err()
+            .unwrap();
+        assert!(
+            matches!(
+                error,
+                Error::Protocol(soyeht_protocol::Error::UnsupportedProtocolVersion)
+            ),
+            "{error}"
+        );
+        assert!(!reconnectable(&error));
+        let io = io::Error::new(io::ErrorKind::BrokenPipe, "eof");
+        let io_error = Error::Protocol(soyeht_protocol::Error::Io(io));
+        assert!(reconnectable(&io_error));
+        finish(server, &directory);
+    }
+
     fn bind_temp_socket(prefix: &str) -> (PathBuf, PathBuf, Listener) {
         let directory = scratch().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -600,6 +622,10 @@ mod tests {
     }
 
     fn accept_client(listener: &Listener) -> Stream {
+        accept_client_version(listener, 1)
+    }
+
+    fn accept_client_version(listener: &Listener, protocol_version: u32) -> Stream {
         let mut stream = listener.accept().unwrap();
         write_json(
             &mut stream,
@@ -626,7 +652,7 @@ mod tests {
                 "id":id,
                 "result":{
                     "engineVersion":"1",
-                    "protocolVersion":1,
+                    "protocolVersion":protocol_version,
                     "connectionId":"c",
                     "role":"agent",
                     "capabilities":[],

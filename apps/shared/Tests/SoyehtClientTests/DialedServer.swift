@@ -49,12 +49,7 @@ final class DialedServer: @unchecked Sendable {
       send(greeting, on: connection)
       receive(on: connection)
     }
-    listener.start(queue: queue)
-    for _ in 0..<500 {
-      if let port = listener.port?.rawValue, listener.state == .ready { return port }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    throw ClientFailure.timeout
+    return try await listener.startedPort(on: queue)
   }
 
   func stop() { listener.cancel() }

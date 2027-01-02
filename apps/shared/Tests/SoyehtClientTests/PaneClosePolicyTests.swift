@@ -516,6 +516,48 @@ func aRefusedCloseSaysThatThePaneIsStillThere(mode: PaneMode) async throws {
   }
 }
 
+/// Typing in a file of the workspace while its close waits calls the close off; typing in another
+/// workspace does not.
+@MainActor @Test(arguments: [("f", false), ("g", false), ("h", true)])
+func typingWhileAWorkspaceCloseWaitsKeepsThatWorkspaceOpen(
+  typedFile: String, closes: Bool
+) async throws {
+  let client = EngineClient(socket: "/tmp/pane-close-typing-\(typedFile).sock")
+  client.upsertWorkspace(workspace("repo"))
+  client.upsertWorkspace(
+    Workspace(workspaceId: "o", name: "other", path: "/other", layout: .object([:])))
+  for (fileId, paneId, workspaceId) in [("f", "p", "w"), ("g", "q", "w"), ("h", "r", "o")] {
+    var doc = file(path: "/repo/\(fileId).txt")
+    (doc.fileId, doc.paneId, doc.workspaceId) = (fileId, paneId, workspaceId)
+    client.editorFiles[fileId] = EditorFileView(file: doc)
+  }
+  connect(client)
+  var finishFirst: CheckedContinuation<Void, Never>?
+  var methods: [RequestMethod] = []
+  client.requestStub = { method, params in
+    methods.append(method)
+    guard method == .fileWrite else { return .object([:]) }
+    let fileId = params["fileId"].string ?? "f"
+    if fileId == "f", finishFirst == nil {
+      await withCheckedContinuation { finishFirst = $0 }
+    }
+    let doc = try #require(client.editorFiles[fileId]?.file)
+    return try JsonValue.encoded(FileWriteResult(file: doc, changedLines: [0]))
+  }
+
+  client.enqueueEditorEdits(fileId: "f", edits: [textEdit()])
+  try await waitUntil { finishFirst != nil }
+  let closing = Task { await client.closeWorkspaceReportingFailure("w") }
+  await Task.yield()
+  await Task.yield()
+  client.enqueueEditorEdits(fileId: typedFile, edits: [textEdit()])
+  finishFirst?.resume()
+
+  #expect(await closing.value == closes)
+  #expect(methods.contains(.workspaceClose) == closes)
+  #expect(client.problem == nil)
+}
+
 @MainActor @Test func aWorkspaceCloseInFlightIgnoresASecondCloseAndAllowsARetry() async throws {
   let client = EngineClient(socket: "/tmp/pane-close-workspace-in-flight.sock")
   client.upsertWorkspace(workspace("repo"))

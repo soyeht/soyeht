@@ -106,6 +106,7 @@ extension EngineClient {
   /// again meanwhile has them too.
   public func enqueueEditorEdits(fileId: String, edits: [TextEdit]) {
     guard !edits.isEmpty, let view = editorFiles[fileId] else { return }
+    typedInWorkspace[view.file.workspaceId, default: 0] += 1
     noteEditorCommand(fileId, nil)
     invalidateEditorRefresh(fileId)
     let (base, disk) = (view.textRevision ?? view.file.revision, view.file.diskRevision)
