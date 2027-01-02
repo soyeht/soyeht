@@ -64,7 +64,8 @@ five kinds:
   whose `afterSeq` is above the newest `seq`, gets `reset` and the page from the start.
 - `reset` is true when the engine started the view again after the `afterSeq` a client sent (the
   record was replaced or rewritten, for instance after the harness compacted or the person cleared
-  it): the client drops what it holds and takes the page whole.
+  it), and when the window let go an item that appeared after that `afterSeq`, which the client
+  could not get any more: the client drops what it holds and takes the page whole.
 - An item no harness record can tell is never invented: the harness's own text for a question about
   a tool is not in every record (section 3), and `permission_request` appears only for a harness
   whose record, or whose hook, carries it.
@@ -202,7 +203,8 @@ follows `engine/soyeht-transcript/src/harness/mod.rs`: one file, one line in the
 in the record until it is answered; Codex's exists only in its app server and hook. For these the
 hook of the harness, installed for the pane's launch (ADR 0165), is the source: section 7 says how
 the question becomes a `permission_request` item and how the phone answers it. A call with no end is
-a `tool_call` that stays `in_progress`, whether or not a question about it is shown.
+a `tool_call` that stays `in_progress`, whether or not a question about it is shown, until the
+record says the turn was interrupted: a call still `in_progress` then is `failed`.
 
 ## 4. How the record is read
 

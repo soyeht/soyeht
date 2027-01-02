@@ -85,10 +85,13 @@ fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
     let record = Path::new(".system_generated")
         .join("logs")
         .join("transcript.jsonl");
-    Ok(PRODUCTS.iter().find_map(|product| {
+    for product in PRODUCTS {
         let root = home.join(".gemini").join(product).join("brain");
-        in_session_folder(&root, session, &record)
-    }))
+        if let Some(found) = in_session_folder(&root, session, &record)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 struct Answered {
@@ -114,11 +117,14 @@ impl Decoder for Agy {
         let at = record["created_at"].as_str().map(str::to_owned);
         let kind = record["type"].as_str().unwrap_or("");
         match kind {
-            "USER_INPUT" => out.push(Draft::User {
-                id: format!("s{step}"),
-                at,
-                text: record["content"].as_str().unwrap_or("").to_owned(),
-            }),
+            "USER_INPUT" => {
+                self.fail_waiting(out);
+                out.push(Draft::User {
+                    id: format!("s{step}"),
+                    at,
+                    text: record["content"].as_str().unwrap_or("").to_owned(),
+                });
+            }
             "PLANNER_RESPONSE" => self.planner(step, at, record, out),
             other if NOTES.contains(&other) => {}
             _ if record["source"].as_str() == Some("MODEL") => self.answer(step, record, out),
@@ -160,6 +166,8 @@ impl Agy {
                 text: text.to_owned(),
             });
             if record["tool_calls"].as_array().is_none_or(Vec::is_empty) {
+                // A call the record never answered: its place is not for a call of the next turn.
+                self.fail_waiting(out);
                 out.push(Draft::TurnEnd {
                     id: format!("s{step}#end"),
                     at,
@@ -210,6 +218,15 @@ impl Agy {
             call_id: call,
             failed,
         });
+    }
+
+    fn fail_waiting(&mut self, out: &mut Vec<Draft>) {
+        for call_id in self.waiting.drain(..) {
+            out.push(Draft::ToolResult {
+                call_id,
+                failed: true,
+            });
+        }
     }
 }
 

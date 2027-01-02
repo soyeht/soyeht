@@ -219,6 +219,22 @@ fn a_reply_that_gains_a_block_after_a_later_message_is_drawn_in_its_place() {
 }
 
 #[test]
+fn a_reply_that_loses_a_block_resets_the_view() {
+    let mut source = listing("unused");
+    let mut view = View::default();
+    let mut messages = vec![user("msg_1", "Hi"), reply("msg_2", "completed")];
+    let first = source.read(&page(&messages));
+    view.apply(first.drafts, first.ignored, first.reset, first.earlier);
+    assert_eq!(drawn(&view), ["msg_1", "msg_2#0", "call_one"]);
+
+    messages[1]["content"].as_array_mut().unwrap().pop();
+    let edited = source.read(&page(&messages));
+    assert!(edited.reset);
+    view.apply(edited.drafts, edited.ignored, edited.reset, edited.earlier);
+    assert_eq!(drawn(&view), ["msg_1", "msg_2#0"]);
+}
+
+#[test]
 fn a_message_that_went_away_or_a_window_that_moved_past_everything_starts_the_view_again() {
     let mut source = listing("unused");
     let messages = vec![

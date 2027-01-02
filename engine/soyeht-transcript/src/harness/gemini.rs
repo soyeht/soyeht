@@ -170,10 +170,13 @@ impl Gemini {
                     print,
                     items,
                 });
-                if self.held.len() > RENDERED_VIEW_WINDOW_ITEMS {
-                    self.held.remove(0);
-                }
             }
+        }
+        let mut total: usize = self.held.iter().map(|held| held.items.len()).sum();
+        while self.held.len() > RENDERED_VIEW_WINDOW_ITEMS
+            || (self.held.len() > 1 && total > RENDERED_VIEW_WINDOW_ITEMS)
+        {
+            total -= self.held.remove(0).items.len();
         }
         true
     }
@@ -182,13 +185,23 @@ impl Gemini {
     /// decoder holds is lined up with that window: what matches stays, the rest of what is held
     /// goes, and only messages that are new or changed are decoded.
     fn replace(&mut self, messages: &[Value], out: &mut Vec<Draft>) {
-        let dropped = messages.len().saturating_sub(RENDERED_VIEW_WINDOW_ITEMS);
-        let window = &messages[dropped..];
-        let entries: Vec<(&str, &Value)> = window
+        // The window is counted as `read` counts what it holds, by messages and by their items: one
+        // that began at an older message would never line up, and the view would start again.
+        let mut total = 0;
+        let mut entries: Vec<(&str, &Value)> = messages
             .iter()
+            .rev()
             .filter_map(|message| Some((message["id"].as_str()?, message)))
+            .take(RENDERED_VIEW_WINDOW_ITEMS)
+            .enumerate()
+            .take_while(|(index, (_, message))| {
+                total += items_of(message).len();
+                *index == 0 || total <= RENDERED_VIEW_WINDOW_ITEMS
+            })
+            .map(|(_, entry)| entry)
             .collect();
-        if let Some(shift) = (dropped > 0)
+        entries.reverse();
+        if let Some(shift) = (entries.len() < messages.len())
             .then(|| entries.first())
             .flatten()
             .and_then(|(first, _)| self.held.iter().position(|held| held.id == *first))
@@ -213,11 +226,9 @@ impl Gemini {
         if shared < self.held.len() {
             self.cut(shared, out);
         }
-        for message in window {
+        for (id, message) in entries {
             let print = crate::listing::fingerprint(message);
-            let unchanged = message["id"]
-                .as_str()
-                .is_some_and(|id| self.held.iter().any(|h| h.id == id && h.print == print));
+            let unchanged = self.held.iter().any(|h| h.id == id && h.print == print);
             if !unchanged {
                 self.read(message, out);
             }

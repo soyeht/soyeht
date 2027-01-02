@@ -172,7 +172,8 @@ impl Listing {
     }
 
     /// Decodes the messages that are new or changed since the last step into `step`. True when a
-    /// message other than the newest gave an item it had not given before.
+    /// message other than the newest gave an item it had not given before, or any message lost an
+    /// item it gave before.
     fn decode_changed(
         &mut self,
         messages: &[&Value],
@@ -199,8 +200,11 @@ impl Listing {
                 .filter_map(|draft| draft.item_id().map(str::to_owned))
                 .collect();
             let before = self.items.get(id);
-            regrown |= index + 1 < messages.len()
+            let added_early = index + 1 < messages.len()
                 && before.is_some_and(|before| given.iter().any(|item| !before.contains(item)));
+            let removed =
+                before.is_some_and(|before| before.iter().any(|item| !given.contains(item)));
+            regrown |= added_early || removed;
             now.insert(id.clone(), given);
         }
         let listed_ids: Vec<&str> = listed.iter().map(|(id, _)| id.as_str()).collect();

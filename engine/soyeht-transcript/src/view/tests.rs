@@ -204,6 +204,96 @@ fn the_oldest_items_are_let_go_past_the_window() {
 }
 
 #[test]
+fn a_client_that_never_had_an_item_let_go_takes_the_page_whole() {
+    let mut view = View::default();
+    view.apply(vec![tool("t0"), user("seen", "x")], 0, false, false);
+    let held = view.last_seq();
+    let many = |from: usize, to: usize| (from..to).map(|n| user(&format!("u{n}"), "x")).collect();
+    let end = Draft::ToolResult {
+        call_id: "t0".into(),
+        failed: false,
+    };
+    view.apply(vec![end], 0, false, false);
+    view.apply(many(0, RENDERED_VIEW_WINDOW_ITEMS), 0, false, false);
+    // What went is what that client had: it only holds older items than the view.
+    assert!(!view.page(Some(held), None).reset);
+
+    view.apply(
+        many(RENDERED_VIEW_WINDOW_ITEMS, RENDERED_VIEW_WINDOW_ITEMS + 2),
+        0,
+        false,
+        false,
+    );
+    let whole = view.page(Some(held), Some(1));
+    assert!(whole.reset);
+    assert_eq!(whole.items[0].local_id, "u2");
+    // The pages after the first are not a start again.
+    let next = whole.items[0].seq.parse().ok();
+    assert!(!view.page(next, None).reset);
+}
+
+#[test]
+fn an_interrupted_turn_leaves_no_call_running() {
+    let mut view = View::default();
+    let mut question = question("t0", Vec::new());
+    if let Draft::Permission { id, .. } = &mut question {
+        *id = "q0".into();
+    }
+    let end = |reason| Draft::TurnEnd {
+        id: "end".into(),
+        at: None,
+        reason,
+    };
+    let status = |view: &View| -> Vec<_> {
+        let items = view.page(None, None).items.into_iter();
+        items
+            .filter_map(|item| item.tool)
+            .map(|tool| tool.status)
+            .collect()
+    };
+    // A call can go on in the background after a turn that ended by itself.
+    view.apply(
+        vec![tool("t0"), end(TurnStopReason::EndTurn)],
+        0,
+        false,
+        false,
+    );
+    assert_eq!(status(&view), [ToolStatus::InProgress]);
+    view.apply(
+        vec![question, end(TurnStopReason::Cancelled)],
+        0,
+        false,
+        false,
+    );
+    assert_eq!(status(&view), [ToolStatus::Failed, ToolStatus::Failed]);
+}
+
+#[test]
+fn a_cancelled_turn_settles_a_pending_question_without_a_tool_call() {
+    let mut view = View::default();
+    let allow = PermissionChoice {
+        keys: "1".into(),
+        label: "Allow".into(),
+        kind: PermissionOptionKind::AllowOnce,
+    };
+    let cancel = Draft::TurnEnd {
+        id: "end".into(),
+        at: None,
+        reason: TurnStopReason::Cancelled,
+    };
+    view.apply(vec![question("c1", vec![allow])], 0, false, false);
+    assert!(view.asked_since(view.last_seq()));
+    view.apply(vec![cancel], 0, false, false);
+    let item = &view.page(None, None).items[0];
+    assert_eq!(
+        item.tool.as_ref().map(|t| t.status.clone()),
+        Some(ToolStatus::Failed)
+    );
+    assert_eq!(item.options.as_ref().map(Vec::len), Some(0));
+    assert!(!view.asked_since(view.last_seq()));
+}
+
+#[test]
 fn a_long_batch_does_not_hold_items_past_the_window_while_applying() {
     let mut view = View::default();
     let mut drafts = vec![tool("t0")];

@@ -82,12 +82,31 @@ fn folders(root: &Path, depth: usize, budget: &mut usize) -> io::Result<Vec<Path
 
 /// The file `relative` inside the folder `session` of `root`, for a harness that keeps one folder
 /// per session and names the record inside it the same way each time. Read only when, with every
-/// link followed, it is inside `root`.
-pub(crate) fn in_session_folder(root: &Path, session: &str, relative: &Path) -> Option<PathBuf> {
+/// link followed, it is inside `root`. A folder that is not there has no record (`Ok(None)`); one
+/// that cannot be read is an error.
+pub(crate) fn in_session_folder(
+    root: &Path,
+    session: &str,
+    relative: &Path,
+) -> io::Result<Option<PathBuf>> {
     if !is_session_id(session) {
-        return None;
+        return Ok(None);
     }
-    confined(root, &root.join(session).join(relative))
+    let Some(root) = existing_canonical(root)? else {
+        return Ok(None);
+    };
+    let Some(found) = existing_canonical(&root.join(session).join(relative))? else {
+        return Ok(None);
+    };
+    Ok((found.starts_with(&root) && found.is_file()).then_some(found))
+}
+
+fn existing_canonical(path: &Path) -> io::Result<Option<PathBuf>> {
+    match canonicalize(path) {
+        Ok(path) => Ok(Some(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// The folders (or files) of `folder`, newest name first, within the budget of one lookup. A
