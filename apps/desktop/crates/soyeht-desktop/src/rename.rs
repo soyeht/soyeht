@@ -6,6 +6,7 @@ use crate::composer_field::{ComposerEvent, ComposerField, new_field};
 use crate::workbench::Workbench;
 use gpui::{Context, Entity, Focusable, Window};
 pub(crate) use soyeht_client::state::RenameTarget;
+use soyeht_client::text_input::keys::Edit;
 
 /// The name being edited.
 pub(crate) struct Rename {
@@ -24,7 +25,8 @@ impl Workbench {
             .map(|rename| rename.field.clone())
     }
 
-    /// Turns the name of `target` into a field holding `current`, with the keyboard.
+    /// Turns the name of `target` into a field holding `current`, with the keyboard. The whole name
+    /// is selected, so what is typed takes its place.
     pub(crate) fn begin_rename(
         &mut self,
         target: RenameTarget,
@@ -38,7 +40,10 @@ impl Workbench {
         self.commit_rename(cx);
         self.close_menu(cx);
         let field = new_field(self.theme.palette(), cx);
-        field.update(cx, |field, cx| field.insert(current, cx));
+        field.update(cx, |field, cx| {
+            field.insert(current, cx);
+            field.apply_edit(Edit::SelectAll, cx);
+        });
         cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit => this.commit_rename(cx),
             ComposerEvent::Dismiss => this.cancel_rename(cx),

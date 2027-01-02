@@ -582,7 +582,7 @@ mod tests {
                 .rename
                 .as_ref()
                 .map(|open| open.field.read(cx).draft().text());
-            assert_eq!(renamed, Some("namepasted"));
+            assert_eq!(renamed, Some("pasted"), "the whole name was selected");
             assert_eq!(composer_text(this, cx), "");
             this.cancel_rename(cx);
         });
