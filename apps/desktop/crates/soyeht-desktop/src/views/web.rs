@@ -199,6 +199,46 @@ impl Workbench {
 }
 
 impl Workbench {
+    /// The address line of a pane, made when it is first drawn or first takes the keyboard.
+    pub(crate) fn web_address_field(
+        &mut self,
+        pane_id: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<crate::composer_field::ComposerField> {
+        if let Some(field) = self.panes.of(pane_id).web.address.clone() {
+            return field;
+        }
+        let field = new_field(self.theme.palette(), cx);
+        let owner = pane_id.to_owned();
+        cx.subscribe(&field, move |this, field, event: &ComposerEvent, cx| {
+            if *event == ComposerEvent::Submit {
+                let typed = field.read(cx).draft().text().replace(['\n', '\r'], "");
+                let page = this.web.as_ref().and_then(|web| web.get(&owner));
+                if typed.trim().is_empty() {
+                    if let Some(page) = page {
+                        let url = page.state().url;
+                        page.revert_address(&url);
+                        field.update(cx, |field, cx| field.replace(&url, cx));
+                        this.panes.of(&owner).web.shown = url;
+                    }
+                    this.focus_request = Some(owner.clone());
+                    return;
+                }
+                // What the person typed stays shown until the new navigation begins so stale
+                // updates from the previous page cannot overwrite it.
+                if let Some(page) = page {
+                    page.submit_address();
+                }
+                this.panes.of(&owner).web.shown.clone_from(&typed);
+                this.web_go(&owner, &typed, cx);
+                this.focus_request = Some(owner.clone());
+            }
+        })
+        .detach();
+        self.panes.of(pane_id).web.address = Some(field.clone());
+        field
+    }
+
     /// The page's surface and the address line of a pane, made when it first needs them and styled
     /// with the palette.
     fn web_widgets(
@@ -218,38 +258,8 @@ impl Workbench {
                 .detach();
             self.panes.of(&pane_id).web.surface = Some(surface);
         }
-        if self.panes.of(&pane_id).web.address.is_none() {
-            let field = new_field(palette, cx);
-            let owner = pane_id.clone();
-            cx.subscribe(&field, move |this, field, event: &ComposerEvent, cx| {
-                if *event == ComposerEvent::Submit {
-                    let typed = field.read(cx).draft().text().replace(['\n', '\r'], "");
-                    let page = this.web.as_ref().and_then(|web| web.get(&owner));
-                    if typed.trim().is_empty() {
-                        if let Some(page) = page {
-                            let url = page.state().url;
-                            page.revert_address(&url);
-                            field.update(cx, |field, cx| field.replace(&url, cx));
-                            this.panes.of(&owner).web.shown = url;
-                        }
-                        this.focus_request = Some(owner.clone());
-                        return;
-                    }
-                    // What the person typed stays shown until the new navigation begins so stale
-                    // updates from the previous page cannot overwrite it.
-                    if let Some(page) = page {
-                        page.submit_address();
-                    }
-                    this.panes.of(&owner).web.shown.clone_from(&typed);
-                    this.web_go(&owner, &typed, cx);
-                    this.focus_request = Some(owner.clone());
-                }
-            })
-            .detach();
-            self.panes.of(&pane_id).web.address = Some(field);
-        }
-        let ui = self.panes.of(&pane_id);
-        let (surface, field) = (ui.web.surface.clone(), ui.web.address.clone());
+        let field = self.web_address_field(&pane_id, cx);
+        let surface = self.panes.of(&pane_id).web.surface.clone();
         let covered = self.web_covered();
         if let Some(surface) = &surface {
             surface.update(cx, |surface, _| {
@@ -257,10 +267,8 @@ impl Workbench {
                 surface.cover(covered);
             });
         }
-        if let Some(field) = &field {
-            field.update(cx, |field, _| field.style(palette, "Enter an address"));
-        }
-        (surface, field)
+        field.update(cx, |field, _| field.style(palette, "Enter an address"));
+        (surface, Some(field))
     }
 
     /// Back, forward and reload, the address line, and who drives the pane: the hand-back button
