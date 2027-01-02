@@ -566,6 +566,18 @@ fn the_start_form_keeps_start_and_cancel_reachable_in_small_windows(cx: &mut Tes
 }
 
 #[gpui::test]
+fn the_note_under_the_start_form_is_one_line(cx: &mut TestAppContext) {
+    let workbench = told(cx, vec![Event::Connected(testing::snapshot("terminal"))]);
+    workbench.update(cx, |this, cx| this.open_start(cx));
+    for (width, height) in [(1024.0, 748.0), (1280.0, 800.0), (1024.0, 700.0)] {
+        let window = draw_at(cx, width, height, AnyView::from(workbench.clone()));
+        let note = window.debug_bounds("start-note").expect("start-note");
+        let line = px(crate::theme::control::HEIGHT);
+        assert!(note.size.height < line, "{width}x{height}: {note:?}");
+    }
+}
+
+#[gpui::test]
 fn close_question_strip_answers_lie_inside_a_280_pane(cx: &mut TestAppContext) {
     use super::pane_questions::close_question_strip;
     use soyeht_client::pane_close::Closing;
