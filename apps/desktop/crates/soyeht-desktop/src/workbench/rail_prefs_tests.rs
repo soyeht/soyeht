@@ -5,9 +5,11 @@ use super::{
     keyboard_tests::{Person, composer, window_itself},
     machines::testing,
 };
-use crate::{destination::Destination, open_menu::Menu, prefs::Section, shortcuts::ON_MAC};
+use crate::{
+    destination::Destination, open_menu::Menu, prefs::Section, shortcuts::ON_MAC, theme::elevation,
+};
 use gpui::{
-    Focusable, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px,
+    Focusable, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px, size,
 };
 use soyeht_client::{Command, Event};
 use soyeht_protocol::{UsageProvider, UsageReading};
@@ -209,6 +211,52 @@ fn rail_places_usage_rings_and_settings_gear_are_tab_stops_when_free(cx: &mut Te
     person.keys("shift-tab");
     person.activates("space");
     person.sees(|this| this.prefs_open() && this.prefs.section() == Section::Harnesses);
+}
+
+#[gpui::test]
+fn a_short_rail_brings_the_selected_place_on_screen(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::window(cx, false), cx);
+    let gear_is_below = |person: &mut Person, place: &'static str| {
+        let gear = bounds_center(person, "rail-settings").y;
+        bounds_center(person, place).y < gear
+    };
+    person.window.simulate_resize(size(px(960.), px(400.)));
+    person.sees(|this| this.destination == Destination::Agents);
+    assert!(!gear_is_below(&mut person, "rail-Screenplays"));
+
+    // Opened from elsewhere, the last place is scrolled to.
+    person.does(|this, _, cx| this.select_destination(Destination::Screenplays, cx));
+    assert!(gear_is_below(&mut person, "rail-Screenplays"));
+
+    // A window made shorter keeps it there.
+    person.window.simulate_resize(size(px(960.), px(320.)));
+    person.does(|_, _, cx| cx.notify());
+    assert!(gear_is_below(&mut person, "rail-Screenplays"));
+}
+
+#[gpui::test]
+fn the_side_bar_never_cuts_the_shadow_of_the_open_place(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::window(cx, false), cx);
+    let reach = px(elevation::RAIL.dark_offset + elevation::RAIL.dark_blur);
+    for height in [800., 400.] {
+        person.window.simulate_resize(size(px(960.), px(height)));
+        for (place, button) in [
+            (Destination::Agents, "rail-Agents"),
+            (Destination::Phone, "rail-iPhone"),
+            (Destination::Screenplays, "rail-Screenplays"),
+        ] {
+            person.does(|this, _, cx| this.select_destination(place, cx));
+            let list = person.window.debug_bounds("rail-places").unwrap();
+            let shadow = person.window.debug_bounds(button).unwrap().dilate(reach);
+            assert!(
+                list.left() <= shadow.left()
+                    && shadow.right() <= list.right()
+                    && list.top() <= shadow.top()
+                    && shadow.bottom() <= list.bottom(),
+                "{button} at {height}: {shadow:?} in {list:?}"
+            );
+        }
+    }
 }
 
 #[gpui::test]

@@ -14,17 +14,55 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-    rgb,
+    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px, rgb,
 };
+
+/// How far the shadow of the raised button reaches past it.
+const SHADOW_REACH: f32 = elevation::RAIL.dark_offset + elevation::RAIL.dark_blur;
+
+/// The list of the places, which scrolls in a window too short for all of them.
+#[derive(Default)]
+pub(crate) struct RailPlaces {
+    scroll: ScrollHandle,
+    /// The place last brought on screen, and the height the list had then.
+    shown: Option<(Destination, Pixels)>,
+}
+
+impl RailPlaces {
+    /// Scrolls to the selected place when it is a new one or the list has another height, as on
+    /// the Mac. At any other time the list stays where the person scrolled it.
+    fn reveal(&mut self, selected: Destination) {
+        let now = (selected, self.scroll.bounds().size.height);
+        if self.shown != Some(now) {
+            self.shown = Some(now);
+            if let Some(row) = Destination::ALL.iter().position(|place| *place == selected) {
+                self.scroll.scroll_to_item(row);
+            }
+        }
+    }
+}
 
 impl Workbench {
     pub(super) fn rail(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
+        self.rail_places.reveal(self.destination);
         let reachable = self.rail_reachable();
         let places: Vec<AnyElement> = Destination::ALL
             .into_iter()
-            .map(|place| rail_stop(self.rail_button(place, palette, cx), reachable, palette))
+            .map(|place| {
+                // The raised button's shadow reaches past it: each row keeps that room, or the
+                // clip of the list cuts the shadow to a square.
+                div()
+                    .p(px(SHADOW_REACH))
+                    .mb(px(space::X6 - 2.0 * SHADOW_REACH))
+                    .child(rail_stop(
+                        self.rail_button(place, palette, cx),
+                        reachable,
+                        palette,
+                    ))
+                    .into_any_element()
+            })
             .collect();
         // A ring opens the usage of its provider, as on the Mac.
         let rings: Vec<AnyElement> = self
@@ -59,19 +97,21 @@ impl Workbench {
             // The rail is as tall as the panes beside it, and its buttons sit inside that.
             .pt(px(pane_layout::SCREEN_PADDING
                 + pane_layout::GRID_PADDING
-                + space::X12))
+                + space::X12
+                - SHADOW_REACH))
             .pb(px(pane_layout::SCREEN_PADDING
                 + pane_layout::GRID_PADDING
                 + space::X12))
-            .px(px(space::X8))
             .child(
                 column()
                     .id("rail-places")
+                    .debug_selector(|| "rail-places".into())
                     .flex_1()
+                    .w_full()
                     .min_h_0()
                     .items_center()
-                    .gap(px(space::X6))
                     .overflow_y_scroll()
+                    .track_scroll(&self.rail_places.scroll)
                     .children(places),
             )
             // The rings are grouped at the bottom, above the gear.
