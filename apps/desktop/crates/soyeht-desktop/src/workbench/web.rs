@@ -396,6 +396,20 @@ impl Workbench {
         pane_id: &str,
         cx: &mut Context<Self>,
     ) -> Option<gpui::FocusHandle> {
+        // The page of a pane just opened is still being made, and the pane is drawn with it only
+        // later: its address line is made here.
+        let opened_empty = self.machines.in_view_is_local()
+            && self
+                .web
+                .as_ref()
+                .is_some_and(|web| web.unavailable().is_none())
+            && self
+                .state
+                .pane(pane_id)
+                .is_some_and(|pane| pane.url.as_deref().is_none_or(Self::is_blank_url));
+        if opened_empty {
+            self.web_address_field(pane_id, cx);
+        }
         let ui = self.panes.get(pane_id)?;
         let field: Option<Entity<crate::composer_field::ComposerField>> = ui.web.address.clone();
         let surface = ui.web.surface.clone();
@@ -450,7 +464,7 @@ mod tests {
             sheet_keys_tests::ask_to_uninstall,
         },
     };
-    use gpui::{Context, TestAppContext};
+    use gpui::{Context, Focusable, TestAppContext};
     use soyeht_client::{
         Event,
         r#move::{Held, Sheet},
@@ -460,6 +474,24 @@ mod tests {
     use soyeht_protocol::{ProjectTrust, WebNavigationAction};
 
     type Step = fn(&mut Workbench, &mut Context<Workbench>);
+
+    #[gpui::test]
+    fn a_web_pane_just_opened_takes_the_keyboard_in_its_address(cx: &mut TestAppContext) {
+        for (url, in_address) in [(None, true), (Some("https://example.com/"), false)] {
+            let (signals, _heard) = async_channel::unbounded();
+            let registry = crate::web_page::WebRegistry::new("p".into(), 0, signals);
+            let mut shot = testing::snapshot("web");
+            shot.panes[0].url = url.map(str::to_owned);
+            testing::window(cx, false).update(cx, |this, cx| {
+                this.web = Some(registry);
+                testing::tell(this, vec![Event::Connected(shot)], cx);
+                let given = this.input_focus("t", cx);
+                let address = this.panes.of("t").web.address.clone();
+                let address = address.map(|field| field.focus_handle(cx));
+                assert_eq!(address == Some(given), in_address, "{url:?}");
+            });
+        }
+    }
 
     #[gpui::test]
     fn a_page_is_covered_while_any_sheet_of_the_window_is_shown(cx: &mut TestAppContext) {
