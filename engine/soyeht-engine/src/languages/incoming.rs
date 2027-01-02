@@ -80,6 +80,10 @@ impl Server {
         }) else {
             return Ok(None);
         };
+        if self.state != LspState::Ready || document.generation != self.generation {
+            // This server was not told of the file yet: it read the text of the disk.
+            return Ok(None);
+        }
         if published
             .version
             .is_some_and(|version| i64::try_from(document.revision).is_ok_and(|rev| version < rev))

@@ -237,3 +237,43 @@ fn a_long_message_that_has_come_in_part_does_not_stop_the_server_from_being_stor
     assert!(server.completed(SYMBOLS).unwrap().error.is_none());
     assert!(!server.cut);
 }
+
+#[test]
+fn diagnostics_are_ignored_until_ready_and_opened_in_current_generation() {
+    let mut server = Server::new("workspace", "/workspace", EditorLanguage::Rust).unwrap();
+    server.documents.insert(
+        URI.into(),
+        OpenDocument {
+            file_id: "file-1".into(),
+            revision: 1,
+            generation: 0,
+        },
+    );
+
+    // Unopened placeholder while Starting is ignored.
+    assert!(
+        server
+            .accept(&publishing(&[diagnostic(1, "early")]))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(server.diagnostics.is_empty());
+
+    // Ready but not yet opened in this generation (generation 0 != 1) is still ignored.
+    server.state = LspState::Ready;
+    assert!(
+        server
+            .accept(&publishing(&[diagnostic(1, "unopened")]))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(server.diagnostics.is_empty());
+
+    // Once opened in the current generation, diagnostics are accepted.
+    server.documents.get_mut(URI).unwrap().generation = server.generation;
+    let updates = server
+        .accept(&publishing(&[diagnostic(1, "current")]))
+        .unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(server.diagnostics["file-1"][0].message, "current");
+}

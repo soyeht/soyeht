@@ -278,6 +278,7 @@ fn one_long_message_neither_stops_the_server_nor_hides_the_other_errors_of_its_f
     let (mut core, _directory, key) = core_with_a_pending_write();
     // The request keeps the server, and is answered after the publication.
     with_a_request_for_symbols(&mut core, &key);
+    open_rust_file(&mut core, "open");
     let uri = "file:///workspace/open.rs";
     let document = crate::languages::state::OpenDocument {
         file_id: "open".into(),

@@ -159,7 +159,7 @@ impl Core {
             return Ok(());
         }
         let was_ready = language(&self.languages, key)?.state == soyeht_protocol::LspState::Ready;
-        let updates = language_mut(&mut self.languages, key)?.accept(&bytes)?;
+        let updates = parking::accept_output(self, key, &bytes)?;
         language_mut(&mut self.languages, key)?.next_seq = output.next_seq;
         let events = diagnostic_events(updates);
         self.persist_language_server(key, events)?;
@@ -444,7 +444,7 @@ impl Core {
         Ok(())
     }
 
-    fn sync_language_document(&mut self, key: &str, file: &EditorFile) -> Result<()> {
+    pub(super) fn sync_language_document(&mut self, key: &str, file: &EditorFile) -> Result<()> {
         let uri = file_uri(
             Path::new(&language(&self.languages, key)?.root),
             &file.relative_path,

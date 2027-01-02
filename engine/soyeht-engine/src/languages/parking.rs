@@ -14,6 +14,7 @@
 //! a failure of the server, ends the request.
 
 use super::{
+    incoming::DiagnosticUpdate,
     runtime::{language, language_mut},
     state::{Query, Server},
 };
@@ -175,11 +176,15 @@ pub(crate) fn files_left(core: &mut Core, file_ids: &[String]) {
             errors::not_found("The file is no longer open in the editor"),
         );
         errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
-        let closing = closed_document_uris(core, &key, file_ids);
+        let (closing, shown) = left_documents(core, &key, file_ids);
         let persisted = !dropped.is_empty() || !closing.is_empty();
         for uri in closing {
             let closed = core.close_language_document(&key, &uri);
             errors::log_if_failed("engine.lsp_close_document_failed", closed);
+        }
+        for file in shown {
+            let told = core.sync_language_document(&key, &file);
+            errors::log_if_failed("engine.lsp_open_document_failed", told);
         }
         if forgot && !persisted {
             let stored = core.persist_language_server(&key, Vec::new());
@@ -204,29 +209,51 @@ pub(super) fn close_stale_documents(core: &mut Core, key: &str, keep: &str) -> R
     Ok(())
 }
 
-/// The documents of `file_ids` that no open pane shows, in a server that another open file uses.
-fn closed_document_uris(core: &Core, key: &str, file_ids: &[String]) -> Vec<String> {
+/// Of the documents of `file_ids` in a server that another open file uses: those no open pane
+/// shows, and the files of the panes that still show the others.
+fn left_documents(core: &Core, key: &str, file_ids: &[String]) -> (Vec<String>, Vec<EditorFile>) {
+    let (mut closing, mut shown) = (Vec::new(), Vec::new());
     let Some(server) = core
         .languages
         .get(key)
         .filter(|server| serves_open_file(core, server))
     else {
-        return Vec::new();
+        return (closing, shown);
     };
-    server
-        .documents
-        .iter()
-        .filter(|(uri, document)| {
-            file_ids.contains(&document.file_id)
-                && !open_editor_files(core).any(|file| {
-                    file.workspace_id == server.workspace_id
-                        && file.language == server.language
-                        && super::runtime::file_uri(Path::new(&server.root), &file.relative_path)
-                            .is_ok_and(|open_uri| open_uri == **uri)
-                })
-        })
-        .map(|(uri, _)| uri.clone())
-        .collect()
+    for (uri, document) in &server.documents {
+        if !file_ids.contains(&document.file_id) {
+            continue;
+        }
+        let other = open_editor_files(core).find(|file| {
+            file.workspace_id == server.workspace_id
+                && file.language == server.language
+                && super::runtime::file_uri(Path::new(&server.root), &file.relative_path)
+                    .is_ok_and(|open_uri| open_uri == *uri)
+        });
+        match other {
+            Some(file) => shown.push(file.clone()),
+            None => closing.push(uri.clone()),
+        }
+    }
+    (closing, shown)
+}
+
+/// Takes what a server wrote. What it says of a file that closed while the server waits out its
+/// grace is dropped.
+pub(super) fn accept_output(
+    core: &mut Core,
+    key: &str,
+    bytes: &[u8],
+) -> Result<Vec<DiagnosticUpdate>> {
+    let updates = language_mut(&mut core.languages, key)?.accept(bytes)?;
+    let (open, closed): (Vec<_>, Vec<_>) = updates
+        .into_iter()
+        .partition(|update| is_open(core, &update.file_id));
+    let server = language_mut(&mut core.languages, key)?;
+    for update in closed {
+        server.forget_diagnostics(&update.file_id);
+    }
+    Ok(open)
 }
 
 /// The files the editor holds for the pane `pane_id`: what a close of the pane leaves behind.
