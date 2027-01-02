@@ -136,25 +136,80 @@
     let fixture = await WebPageFixture.loaded()
     try await scroll(fixture, to: 900)
 
-    let resized = await fixture.read(failingAtCall: 4) {
+    let resized = await fixture.read(failingAtCall: 5) {
       fixture.webView.setFrameSize(NSSize(width: 700, height: 500))
     }
     #expect((resized as? ClientFailure)?.localizedDescription.contains("resized") == true)
     #expect(abs(try await scrollOffset(fixture) - 900) < 1)
 
     fixture.webView.setFrameSize(NSSize(width: 800, height: 600))
-    let taken = await fixture.read(failingAtCall: 5) {
+    let taken = await fixture.read(failingAtCall: 6) {
       throw ClientFailure.webHost(.human_took_over, "taken")
     }
     #expect(taken != nil)
     #expect(abs(try await scrollOffset(fixture) - 900) > 1)
   }
 
+  @Test @MainActor func aPinchZoomTakeoverMidReadStopsAsTakenOverWithoutRestoring() async throws {
+    let fixture = await WebPageFixture.loaded()
+    let run = fixture.reader.runScript
+    defer { fixture.reader.runScript = run }
+    var tookOver = false
+    func readWithTakeover() async -> (any Error)? {
+      do {
+        _ = try await fixture.reader.read(
+          screens: 3, collectsContent: false, deadline: .now + .seconds(60),
+          between: {
+            if tookOver { throw ClientFailure.webHost(.human_took_over, "taken") }
+          })
+        return nil
+      } catch { return error }
+    }
+
+    try await scroll(fixture, to: 900)
+    var bandsCalls = 0
+    fixture.reader.runScript = { script, arguments in
+      let result = try await run(script, arguments)
+      if arguments["bands"] as? Bool == true {
+        bandsCalls += 1
+        if bandsCalls == 2 {
+          tookOver = true
+          fixture.webView.pageZoom = 1.5
+        }
+      }
+      return result
+    }
+    let zoomed = await readWithTakeover()
+    if case .webHost(.human_took_over, _)? = zoomed as? ClientFailure {
+      let offset = try await scrollOffset(fixture)
+      #expect(abs(offset - 900) > 1, "offset=\(offset)")
+    } else {
+      Issue.record("expected human_took_over, got \(String(describing: zoomed))")
+    }
+
+    fixture.webView.pageZoom = 1.0
+    try await scroll(fixture, to: 900)
+    tookOver = false
+    let failed = NSError(
+      domain: WKError.errorDomain, code: WKError.javaScriptResultTypeIsUnsupported.rawValue)
+    fixture.reader.runScript = { script, arguments in
+      if !tookOver, arguments["bands"] as? Bool == true {
+        tookOver = true
+        throw failed
+      }
+      return try await run(script, arguments)
+    }
+    let errored = await readWithTakeover()
+    #expect((errored as NSError?)?.domain == WKError.errorDomain)
+    let afterError = try await scrollOffset(fixture)
+    #expect(abs(afterError - 900) > 1, "offset=\(afterError)")
+  }
+
   @Test @MainActor func aTakeoverIsCheckedRightBeforeTheFirstScrollDown() async throws {
     let fixture = await WebPageFixture.loaded()
 
-    // Checks run 1: before top, 2: before screen 1, 3: after its tile, 4: before scrolling down.
-    let taken = await fixture.read(failingAtCall: 4) {
+    // Checks: 1 before top, 2 before screen 1, 3 after state, 4 after tile, 5 before scroll down.
+    let taken = await fixture.read(failingAtCall: 5) {
       throw ClientFailure.webHost(.human_took_over, "taken")
     }
 
@@ -165,7 +220,7 @@
   @Test @MainActor func aTakeoverDuringTheLastScreenFailsTheRead() async throws {
     let fixture = await WebPageFixture.loaded(WebTestPages.tall(blocks: 1))
 
-    let failure = await fixture.read(screens: 1, failingAtCall: 3) {
+    let failure = await fixture.read(screens: 1, failingAtCall: 4) {
       throw ClientFailure.webHost(.human_took_over, "taken")
     }
 

@@ -28,8 +28,10 @@ public struct WebPaneView: Sendable {
 /// nothing to hand back.
 public struct WebControlHandoff: Sendable {
   public private(set) var humanHasControl = false
-  public private(set) var agentCommandRunning = false
+  private var activeAgentCommands = 0
   private var agentHasUsedPane = false
+
+  public var agentCommandRunning: Bool { activeAgentCommands > 0 }
 
   public init() {}
 
@@ -46,12 +48,12 @@ public struct WebControlHandoff: Sendable {
   public mutating func beginAgentCommand() -> Bool {
     guard !humanHasControl else { return false }
     agentHasUsedPane = true
-    agentCommandRunning = true
+    activeAgentCommands += 1
     return true
   }
 
   public mutating func finishAgentCommand() {
-    agentCommandRunning = false
+    activeAgentCommands = max(0, activeAgentCommands - 1)
   }
 
   public mutating func handBack() {

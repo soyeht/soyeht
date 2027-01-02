@@ -100,6 +100,20 @@ private let backgroundReload = WebCommandParams(
   #expect(handoff.allowsCommandStep(agentCommand: true))
 }
 
+@Test func concurrentAgentCommandsKeepAgentCommandRunningUntilAllFinish() {
+  var handoff = WebControlHandoff()
+  let first = handoff.beginAgentCommand()
+  let second = handoff.beginAgentCommand()
+  #expect(first && second)
+  #expect(handoff.agentCommandRunning)
+  handoff.finishAgentCommand()
+  #expect(handoff.agentCommandRunning)
+  handoff.finishAgentCommand()
+  #expect(!handoff.agentCommandRunning)
+  handoff.finishAgentCommand()
+  #expect(!handoff.agentCommandRunning)
+}
+
 @Test func onlyCommandsThatMoveOrReadTheWholePageNeedATurn() {
   func make(_ command: WebCommandKind, args: JsonValue = .object([:])) -> WebCommandParams {
     WebCommandParams(
