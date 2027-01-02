@@ -389,3 +389,20 @@ fn tall_pinned_bands_or_an_inner_scroller_still_advance_past_the_first_screen() 
         assert!(capture.end_of_page, "{inner_top:?}");
     }
 }
+
+#[test]
+fn a_full_page_screenshot_cropped_for_its_byte_budget_says_the_page_did_not_end() {
+    let capture = |truncated| Capture {
+        generation: 1,
+        png: vec![1, 2, 3],
+        text: String::new(),
+        links: Vec::new(),
+        screens: 2,
+        end_of_page: true,
+        truncated,
+    };
+    let complete = full_page_outcome("pane-1", capture(false));
+    assert_eq!(complete.result.unwrap().value.unwrap()["endOfPage"], true);
+    let cropped = full_page_outcome("pane-1", capture(true));
+    assert_eq!(cropped.result.unwrap().value.unwrap()["endOfPage"], false);
+}

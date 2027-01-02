@@ -447,6 +447,16 @@ pub(super) fn read(
     Ok(outcome)
 }
 
+fn full_page_outcome(pane_id: &str, capture: Capture) -> Outcome {
+    let reference = attachment(&capture.png);
+    let mut outcome = Outcome::ok(
+        pane_id,
+        json!({"image": reference, "endOfPage": capture.end_of_page && !capture.truncated}),
+    );
+    outcome.attachment = Some((reference, capture.png));
+    outcome
+}
+
 /// A full-page screenshot: the same walk, the picture alone.
 pub(super) fn full_page(
     page: &dyn Page,
@@ -456,13 +466,7 @@ pub(super) fn full_page(
 ) -> Result<Outcome, HostError> {
     let deadline = Instant::now() + walk_budget(timeout_ms).min(SCREENSHOT_BUDGET);
     let capture = walk(page, limits::WEB_READ_SCREENS, false, deadline, agent)?;
-    let reference = attachment(&capture.png);
-    let mut outcome = Outcome::ok(
-        pane_id,
-        json!({"image": reference, "endOfPage": capture.end_of_page}),
-    );
-    outcome.attachment = Some((reference, capture.png));
-    Ok(outcome)
+    Ok(full_page_outcome(pane_id, capture))
 }
 
 /// Cuts the links and then the text until the answer fits the bytes the contract allows it, and
