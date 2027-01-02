@@ -146,11 +146,13 @@ impl Workbench {
         );
         let note = match refusal.filter(|_| form.directory.is_empty()) {
             Some(words) => folder_refusal_line(palette, words),
-            None => caption(palette).child(SharedString::from(
-                blocker.map_or("Enter starts. Shift+Enter adds a line.", |blocker| {
-                    blocker.explanation()
-                }),
-            )),
+            None => caption(palette)
+                .debug_selector(|| "start-note".to_owned())
+                .child(SharedString::from(
+                    blocker.map_or("Enter starts. Shift+Enter adds a line.", |blocker| {
+                        blocker.explanation()
+                    }),
+                )),
         };
         let cancel = pressable(
             keyboard_button(
@@ -172,7 +174,9 @@ impl Workbench {
             .max_w(px(desktop::START_FORM_WIDTH))
             .justify_between()
             .gap(px(space::X12))
-            .child(note.min_w_0())
+            // The note takes the room there is: without it GPUI keeps the width of its first measure,
+            // which can be one letter.
+            .child(note.flex_1().min_w_0())
             .child(cancel);
         let content = question(palette, "What do you want to make?", DETAIL)
             .w_full()
