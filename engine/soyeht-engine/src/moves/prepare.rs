@@ -27,7 +27,7 @@ use soyeht_protocol::{
 };
 use soyeht_store::moves::{self, MoveRow};
 use soyeht_vcs::carry::{self, CaptureRequest};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What the packing job made.
 enum Packed {
@@ -315,6 +315,14 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
 fn pack(job: Job) -> Result<Packed> {
     std::thread::sleep(job.delay);
     let folder = artifacts::fresh_directory(&job.data, &job.move_id)?;
+    let outcome = pack_into(&folder, job);
+    if !matches!(outcome, Ok(Packed::Ready(_))) {
+        artifacts::remove(&folder);
+    }
+    outcome
+}
+
+fn pack_into(folder: &Path, job: Job) -> Result<Packed> {
     let bundle = folder.join(artifacts::GIT_FILE);
     let request = CaptureRequest {
         folder: &job.folder,
@@ -336,12 +344,12 @@ fn pack(job: Job) -> Result<Packed> {
     .map_err(errors::io)?;
     let mut described = Vec::new();
     if captured.bundle_bytes.is_some() {
-        described.push(artifacts::describe(&folder, MoveArtifactKind::Git)?);
+        described.push(artifacts::describe(folder, MoveArtifactKind::Git)?);
     }
-    described.push(artifacts::describe(&folder, MoveArtifactKind::Transcript)?);
+    described.push(artifacts::describe(folder, MoveArtifactKind::Transcript)?);
     if let Some((layout, session)) = &job.native {
         match native::pack(layout, session, &folder.join(artifacts::NATIVE_FILE)) {
-            Ok(()) => described.push(artifacts::describe(&folder, MoveArtifactKind::Native)?),
+            Ok(()) => described.push(artifacts::describe(folder, MoveArtifactKind::Native)?),
             // The move goes on from the package, and the log says why, by kind.
             Err(left) => {
                 soyeht_platform::log::event("engine.move_native_left_out", &[("kind", left.kind())])

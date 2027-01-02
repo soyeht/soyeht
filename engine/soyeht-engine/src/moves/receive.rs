@@ -235,6 +235,12 @@ fn answer_with(
     if !matches!(held.state, MoveState::Receiving | MoveState::Received) {
         return result_of(&held, Vec::new());
     }
+    // The last parts can have come while this looked at the disk, or before it did.
+    let missing = if held.state == MoveState::Received {
+        Vec::new()
+    } else {
+        missing
+    };
     let events = stage::mark_received(&mut held, &missing)?;
     held.updated_unix = core.now_unix();
     let result = result_of(&held, missing)?;
@@ -449,6 +455,22 @@ mod tests {
         let saved = moves::get(&core.store, MOVE).unwrap().unwrap();
         assert_eq!(saved.state, MoveState::Received);
         assert_eq!(core.store.snapshot().unwrap().cursor, before + 1);
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn answer_again_reports_no_missing_parts_when_move_is_already_received() {
+        let (mut core, directory) = core_with_agent(&[]);
+        let (conn, _events) = handshaken_connection(&mut core);
+        let manifest = manifest();
+        let (params, request) = receive_params(&manifest);
+        let mut row = target_row(&request, core.now_unix());
+        row.state = MoveState::Received;
+        stage::save_engine_row(&mut core, &row, json!({}), Vec::new()).unwrap();
+
+        let reply = answer_again(&mut core, &conn, &params, &request, row).unwrap();
+        assert_eq!(reply["state"], "received");
+        assert_eq!(reply["missing"], json!([]));
         crate::test_paths::remove_after(core, directory);
     }
 }

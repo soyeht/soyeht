@@ -362,21 +362,35 @@ fn refusal(error: carry::Error) -> errors::Error {
     }
 }
 
+fn remove_file(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        soyeht_platform::log::failure("engine.move_bundle_remove_failed", &errors::io(error));
+    }
+}
+
 /// Puts the parts of `kind` together, in order, into the file `into`, one part at a time.
 fn join(folder: &Path, kind: &MoveArtifactKind, parts: u32, into: &Path) -> Result<()> {
-    // Owner-only from the moment it exists, not after.
-    let mut whole = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .owner_only()
-        .open(into)
-        .map_err(errors::io)?;
-    for index in 0..parts {
-        let mut part = File::open(stage::part_path(folder, kind, index)).map_err(errors::io)?;
-        io::copy(&mut part, &mut whole).map_err(errors::io)?;
+    let written = (|| {
+        // Owner-only from the moment it exists, not after.
+        let mut whole = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .owner_only()
+            .open(into)
+            .map_err(errors::io)?;
+        for index in 0..parts {
+            let mut part = File::open(stage::part_path(folder, kind, index)).map_err(errors::io)?;
+            io::copy(&mut part, &mut whole).map_err(errors::io)?;
+        }
+        whole.sync_all().map_err(errors::io)
+    })();
+    if written.is_err() {
+        remove_file(into);
     }
-    whole.sync_all().map_err(errors::io)
+    written
 }
 
 /// The first step off the lock: the commits, the check of the paths, the conversation and the
@@ -397,24 +411,32 @@ fn plan(job: &Job) -> Result<Planned> {
         }
         None => None,
     };
-    let (staged, work) = match &bundle {
-        Some(path) => carry::carried_work(path, &rules, &job.move_id).map_err(refusal)?,
-        None => (None, None),
+    let received = {
+        let result = (|| {
+            let (staged, work) = match &bundle {
+                Some(path) => carry::carried_work(path, &rules, &job.move_id).map_err(refusal)?,
+                None => (None, None),
+            };
+            let carried = carry::Manifest {
+                branch: manifest.branch.clone(),
+                head: manifest.head.clone(),
+                staged,
+                work,
+            };
+            carry::receive(
+                &job.repository,
+                &rules,
+                &job.move_id,
+                &carried,
+                bundle.as_deref(),
+            )
+            .map_err(refusal)
+        })();
+        if let Some(path) = &bundle {
+            remove_file(path);
+        }
+        result?
     };
-    let carried = carry::Manifest {
-        branch: manifest.branch.clone(),
-        head: manifest.head.clone(),
-        staged,
-        work,
-    };
-    let received = carry::receive(
-        &job.repository,
-        &rules,
-        &job.move_id,
-        &carried,
-        bundle.as_deref(),
-    )
-    .map_err(refusal)?;
     carry::check_paths(&job.repository, &rules, &received).map_err(refusal)?;
     let document = document(&folder, manifest)?;
     let plan = carry::plan_branch(&job.repository, &rules, &received).map_err(refusal)?;
@@ -538,5 +560,17 @@ mod tests {
         assert_eq!(saved.state, MoveState::Cancelled);
         assert_eq!(saved.reason.as_deref(), Some("failed"));
         crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn parts_that_cannot_be_joined_leave_no_half_file() {
+        let directory = std::env::temp_dir().join(format!("sn-join-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let kind = MoveArtifactKind::Git;
+        let folder = stage::store_part(&directory, "move-join", &kind, 0, b"partial").unwrap();
+        let bundle = folder.join(artifacts::GIT_FILE);
+        assert!(join(&folder, &kind, 2, &bundle).is_err());
+        assert!(!bundle.exists());
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 }
