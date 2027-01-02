@@ -170,10 +170,13 @@ impl Gemini {
                     print,
                     items,
                 });
-                if self.held.len() > RENDERED_VIEW_WINDOW_ITEMS {
-                    self.held.remove(0);
-                }
             }
+        }
+        let mut total: usize = self.held.iter().map(|held| held.items.len()).sum();
+        while self.held.len() > RENDERED_VIEW_WINDOW_ITEMS
+            || (self.held.len() > 1 && total > RENDERED_VIEW_WINDOW_ITEMS)
+        {
+            total -= self.held.remove(0).items.len();
         }
         true
     }

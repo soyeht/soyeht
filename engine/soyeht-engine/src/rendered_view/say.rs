@@ -98,7 +98,7 @@ fn fresh_screen(terminal: TerminalInstance, last_input_ms: i64) -> Screen {
 }
 
 /// Records one thing told of or typed into the process `terminal`, and tells the clients when
-/// the harness's waiting at its prompt changed with it.
+/// the harness's start or waiting at its prompt changed with it.
 fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut Screen)) {
     // What was typed before the engine knew of this process is not recorded: it may be just now.
     let last_input_ms = core.now_ms();
@@ -112,10 +112,11 @@ fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut S
         *screen = fresh();
     }
     let was = screen.idle;
+    let was_started = screen.started;
     screen.rest = None;
     told(screen);
     screen.changes += 1;
-    if screen.idle != was {
+    if screen.idle != was || screen.started != was_started {
         errors::log_if_failed(
             "engine.view_idle_tell_failed",
             super::tell(core, &terminal.pane_id, None),
