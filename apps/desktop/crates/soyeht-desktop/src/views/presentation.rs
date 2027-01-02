@@ -42,6 +42,17 @@ fn metrics() -> Metrics {
     }
 }
 
+/// The measures for a body of this size. The card already keeps its own inset around the body, so
+/// in the smallest pane, whose floor counts one inset, the stage goes without a second one.
+fn metrics_in(body: (f32, f32)) -> Metrics {
+    let mut metrics = metrics();
+    let (width, height) = metrics.minimum_stage;
+    let across = body.0 - width;
+    let down = body.1 - metrics.number_strip_height - height - metrics.footer_height;
+    metrics.inset = (across.min(down) / 2.0).clamp(0.0, metrics.inset);
+    metrics
+}
+
 /// Where a rectangle of the layout is, in the body.
 fn placed(rect: Rect) -> Div {
     div()
@@ -139,7 +150,7 @@ impl Workbench {
             .bg(rgb(palette.face))
             .child(measure);
         if let Some(body) = body {
-            let layout = presentation::layout(body, &metrics());
+            let layout = presentation::layout(body, &metrics_in(body));
             stack = stack
                 .child(look.navigation(&layout, &slides, &scrolls.1, cx))
                 .child(look.source(layout.stage, field, &scrolls.0))
@@ -424,6 +435,22 @@ mod tests {
         assert_eq!(tokens.rail_divider, number("railDivider"));
         assert_eq!(tokens.minimum_stage, pair("minimumStage"));
         assert_eq!(tokens.maximum_stage, pair("maximumStage"));
+    }
+
+    #[test]
+    fn the_stage_stays_inside_the_body_of_the_smallest_pane() {
+        let (width, height) = metrics().minimum_stage;
+        let under_strip = pane_layout::PRESENTATION_NUMERIC_RAIL_HEIGHT;
+        let body = (
+            width,
+            under_strip + height + pane_layout::PRESENTATION_FOOTER_HEIGHT,
+        );
+        let layout = presentation::layout(body, &metrics_in(body));
+        assert_eq!((layout.stage.x, layout.stage.width), (0.0, width));
+        assert_eq!((layout.stage.y, layout.stage.height), (under_strip, height));
+        assert_eq!(layout.footer.width, width);
+        // With room for it, the inset is the one the Mac has.
+        assert_eq!(metrics_in((900.0, 700.0)).inset, metrics().inset);
     }
 
     #[test]
