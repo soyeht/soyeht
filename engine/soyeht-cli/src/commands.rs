@@ -9,9 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     args::{Flags, invalid, rpc},
-    device_commands, editor_commands,
-    session_hook::session_hook,
-    task_commands,
+    device_commands, editor_commands, task_commands,
 };
 
 pub const USAGE: &str = "soyeht [--profile dev|prod] [--data-dir PATH] [--bound] COMMAND | soyeht --version | soyeht --help\n\
@@ -26,7 +24,7 @@ pane queue ID [--cursor CURSOR] | pane queue-resume ID | pane queue-remove ID PR
 harness list [--cursor CURSOR] | model list HARNESS [--pane ID] [--cursor CURSOR]\n\
 device list | device revoke ID [--close-panes]\n\
 service install [--component engine|ptyd] [--programs DIR] | service uninstall|start|stop [--component engine|ptyd] | service status [--component engine|ptyd] [--programs DIR]\n\
-uninstall [--delete-data [--yes]] [--remove-app] [--detach --after PID] | diagnostics [--lines COUNT] | connect [--start]\n\
+uninstall [--delete-data [--delete-projects] [--yes]] [--remove-app] [--detach --after PID] | diagnostics [--lines COUNT] | connect [--start]\n\
 crash-reports status | crash-reports acknowledge [NAME...] | crash-reports import FILE\n\
 service render --system macos|linux|windows --name NAME [--description TEXT] [--log PATH] [--after NAME] [--user ID] [--env KEY=VALUE]... -- PROGRAM [ARGUMENT]...\n\
 task create WORKSPACE TITLE --must-not-change TEXT [OPTIONS]\n\
@@ -42,7 +40,7 @@ message TARGET TEXT [--reply-to MESSAGE_ID] | message m:ID TEXT | message status
 file open WORKSPACE PATH [OPTIONS] | file read FILE [OPTIONS] | file write FILE REVISION START_LINE START_COLUMN END_LINE END_COLUMN TEXT\n\
 file history FILE [OPTIONS] | file revert FILE VERSION REVISION | file search WORKSPACE QUERY [OPTIONS]\n\
 file symbols FILE REVISION | file diff FILE REVISION | usage list | usage refresh [PROVIDER]\n\
-avatar providers | avatar frames | avatar key set PROVIDER | avatar key clear PROVIDER\n\
+avatar providers | avatar frames | avatar key set PROVIDER [--endpoint URL] | avatar key clear PROVIDER [--endpoint URL]\n\
 avatar frame --provider ID --frame FRAME --source PNG --out PNG [--endpoint URL] [--model NAME] [--seed N] [--extra TEXT] [--timeout SECONDS]\n\
 avatar check --frame FRAME --source PNG --image PNG [--region X,Y,WIDTH,HEIGHT]\n\
 avatar models status | avatar models install [--progress-file FILE]\n\
@@ -124,6 +122,25 @@ fn options(rest: &[&str], allowed: &[(&str, &str)]) -> Result<Value> {
     Ok(value)
 }
 
+/// Whether `execute` has a command of this name: a word it does not know is told before the engine
+/// is looked for.
+pub fn is_command(name: &str) -> bool {
+    matches!(
+        name,
+        "status"
+            | "__experiment-hook"
+            | "pane"
+            | "harness"
+            | "model"
+            | "device"
+            | "file"
+            | "usage"
+            | "task"
+            | "loop"
+            | "message"
+    )
+}
+
 pub fn execute(client: &mut Client, args: &[String]) -> Result<Value> {
     let mut args: Vec<_> = args.iter().map(String::as_str).collect();
     let mut key = Uuid::new_v4().to_string();
@@ -138,8 +155,6 @@ pub fn execute(client: &mut Client, args: &[String]) -> Result<Value> {
     match args.as_slice() {
         ["status"] => rpc::<EngineStatusResult>(client, method::ENGINE_STATUS, json!({})),
         ["__experiment-hook", capability] => experiment_hook(client, capability),
-        ["__session-hook", harness] => session_hook(client, harness, None),
-        ["__session-hook", harness, payload] => session_hook(client, harness, Some(payload)),
         ["pane", "list"] => Ok(json!({"items":client.snapshot()?.take(&SnapshotSection::Panes)})),
         ["pane", "create", rest @ ..] => create(client, rest, &key),
         ["pane", "close", id] => rpc::<PaneCloseResult>(

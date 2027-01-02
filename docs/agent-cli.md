@@ -35,7 +35,7 @@ a visible configuration failure and holds the queue.
 `soyeht --version` and `soyeht version` print the product version of the program as JSON,
 `{"version":"X.Y.Z"}`, and exit 0. They need no profile and no running engine.
 
-Results are JSON. A mutation accepts a final `--idempotency-key KEY` suffix.
+Results are JSON. `soyeht --help` and the report of `soyeht diagnostics` are text to read. A mutation accepts a final `--idempotency-key KEY` suffix.
 Reuse the same key and exactly the same arguments after an uncertain connection
 failure; changing the request under that key is an error. Without this suffix,
 the CLI allocates a fresh key and retains it across its connection retries.

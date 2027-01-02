@@ -24,6 +24,7 @@ pub enum Error {
     AvatarProgram {
         message: String,
         kind: Option<String>,
+        frame: Option<String>,
     },
     EngineUnavailable(Box<Error>),
 }
@@ -58,9 +59,12 @@ impl Error {
             report["kind"] = kind.into();
         }
         // The frame a build refused, which the engine may make again.
-        if let Self::AvatarBuild(error) = self
-            && let Some(frame) = error.frame()
-        {
+        let frame = match self {
+            Self::AvatarBuild(error) => error.frame(),
+            Self::AvatarProgram { frame, .. } => frame.as_deref(),
+            _ => None,
+        };
+        if let Some(frame) = frame {
             report["frame"] = frame.into();
         }
         report
@@ -187,6 +191,23 @@ mod tests {
         // A failure that is not about one frame names none.
         let small = Error::AvatarBuild(soyeht_avatar_build::Error::FaceTooSmall).report();
         assert!(small.get("frame").is_none());
+        let program = Error::AvatarProgram {
+            message: "lips outside".into(),
+            kind: Some("lips_outside".into()),
+            frame: Some("A".into()),
+        }
+        .report();
+        assert_eq!(
+            (program["kind"].as_str(), program["frame"].as_str()),
+            (Some("lips_outside"), Some("A"))
+        );
+        let no_frame = Error::AvatarProgram {
+            message: "missing".into(),
+            kind: Some("model_missing".into()),
+            frame: None,
+        }
+        .report();
+        assert!(no_frame.get("frame").is_none());
         assert!(
             Error::Io(io::Error::from(io::ErrorKind::NotFound))
                 .report()

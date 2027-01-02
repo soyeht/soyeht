@@ -44,9 +44,10 @@ On Linux the machine must provide a few libraries, and web panes need GTK 3 and 
 
 **On Windows and Linux**, the window starts the engine and the supervisor itself when it finds
 none. It asks the same question, "Keep Soyeht running in the background?", with the answers
-"Turn on" and "Not now". The setting stays in Settings, under Setup, as "Start Soyeht at login".
-On Linux you can also run `soyeht service install` once (`./Soyeht.AppImage soyeht service install`
-for the AppImage).
+"Turn on" and "Not now". The setting stays in Preferences, under Setup, as "Start Soyeht at login".
+Open Preferences from the Settings button in the rail. On Linux you can also run
+`soyeht service install` once (for the AppImage:
+`./soyeht-<version>-linux-<arch>.AppImage soyeht service install`).
 
 ## Check the setup
 
@@ -57,7 +58,7 @@ shows the command that installs it on your system, with a button to copy the com
 run it, choose "Check again".
 
 - **Mac:** the list is on the empty workspace, and in Preferences.
-- **Windows and Linux:** it is on the welcome screen, and in Settings under Setup.
+- **Windows and Linux:** it is on the welcome screen, and in Preferences under Setup.
 
 ## Install and sign in to an agent
 
@@ -192,11 +193,12 @@ this computer" removes the pairing.
 ## Talk to a workspace's avatar
 
 A workspace can have an avatar, a face you talk to by voice or by text. On the Mac, choose "Avatar of
-This Workspace…" in the View menu. On the iPhone and iPad, open the workspace's menu in the sidebar and
-choose "Avatar…". There you add a picture, choose the agent, how the avatar hears and its voice, and
-save; the avatar pane then has a microphone button, to talk, and a speaker button, to read the replies
-aloud. [docs/avatar.md](avatar.md) says what each part does, what works on each system and what each
-sends, and [PRIVACY.md](../PRIVACY.md) says what leaves your devices.
+This Workspace…" in the View menu; on Windows and Linux, in the "+" menu of the top bar. On the iPhone
+and iPad, open the workspace's menu in the sidebar and choose "Avatar…". There you add a picture,
+choose the agent, how the avatar hears and its voice, and save; the avatar pane then has a microphone
+button, to talk, and a speaker button, to read the replies aloud. [docs/avatar.md](avatar.md) says
+what each part does, what works on each system and what each sends, and [PRIVACY.md](../PRIVACY.md)
+says what leaves your devices.
 
 ## Use the Apple Watch
 
@@ -271,7 +273,7 @@ Read it before you paste it.
 - **Mac:** Preferences, General, Diagnostics, "Copy diagnostics". If the engine is not running,
   the button is also in the setup list. Open Preferences from the gear in the rail, or with
   Command-comma.
-- **Windows and Linux:** Settings, Setup, Diagnostics, "Copy diagnostics".
+- **Windows and Linux:** Preferences, Setup, Diagnostics, "Copy diagnostics".
 - **Any system:** `soyeht diagnostics` prints the same report from the command line, and works
   when the app does not open.
 
