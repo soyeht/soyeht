@@ -251,8 +251,30 @@ import Testing
   #expect(client.agentPanes[paneId]?.authMethods.first?.id == "login")
   #expect(client.agentPanes[paneId]?.authMethods.first?.terminal == true)
 
+  try client.applyAgentEvent(
+    .paneAuthFinished,
+    .encoded(
+      PaneAuthFinishedEvent(
+        eventId: "5", at: "2026-09-11T00:00:04Z", paneId: paneId, ok: false,
+        reason: "Sign-in expired")))
+  try client.applyAgentEvent(
+    .paneConfigFailed,
+    .object([
+      "eventId": .string("6"), "at": .string("2026-09-11T00:00:05Z"),
+      "paneId": .string(paneId), "configId": .string("model"),
+      "value": .string("other"), "reason": .string("Model unavailable"),
+    ]))
+
+  var loginPane = pane
+  loginPane.agent?.authMethods = [authMethod]
+  try client.applyAgentSnapshot([:], panes: [loginPane])
+  #expect(client.agentPanes[paneId]?.signInFailure == "Sign-in expired")
+  #expect(client.agentPanes[paneId]?.notice == "Model unavailable")
+
   try client.applyAgentSnapshot([:], panes: [pane])
   #expect(client.agentPanes[paneId]?.authMethods.isEmpty == true)
+  #expect(client.agentPanes[paneId]?.signInFailure == nil)
+  #expect(client.agentPanes[paneId]?.notice == "Model unavailable")
 }
 
 @MainActor @Test func rejectedPermissionAppearsAsSystemMessageInPane() throws {

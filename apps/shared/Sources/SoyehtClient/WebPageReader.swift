@@ -73,7 +73,7 @@
         throw stop.reason
       } catch {
         try requireSamePage(generation: startGeneration)
-        await restore(origin)
+        if !walk.personIsAway() { await restore(origin) }
         throw error
       }
       if !walk.personIsAway(), samePage(generation: startGeneration) {
@@ -149,6 +149,7 @@
           try checkpoint()
           try reader.requireSamePage(generation: generation)
           let state = try await reader.pageState(collect: collects, bands: true)
+          try checkpoint()
           try reader.requireSamePage(generation: generation)
           try reader.requireSameSize(size, zoom)
           if index > 0, state.scrollY <= previousOffset + 0.5 { break }

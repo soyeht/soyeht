@@ -297,6 +297,39 @@ import Testing
   #expect(engine.view?.textRevision == nil)
 }
 
+@MainActor @Test func revertAndFormatSendShownTextRevisionInsteadOfUnseenEngineRevision()
+  async throws
+{
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.revision = 6
+  engine.client.upsertEditor(engine.document)
+  #expect(engine.view?.textRevision == "1")
+
+  let base = try #require(engine.client.requestStub)
+  var sent: [RequestMethod: String] = [:]
+  engine.client.requestStub = { method, params in
+    switch method {
+    case .fileRevert:
+      sent[method] = try params.decoded(FileRevertParams.self).baseRevision
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+    case .fileFormat:
+      sent[method] = try params.decoded(FileFormatParams.self).baseRevision
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+    default: return try await base(method, params)
+    }
+  }
+
+  await #expect(throws: ClientFailure.self) {
+    try await engine.client.revertEditorFile("file-1", versionId: "v1")
+  }
+  await #expect(throws: ClientFailure.self) {
+    try await engine.client.formatEditorFile("file-1")
+  }
+  #expect(sent[.fileRevert] == "1")
+  #expect(sent[.fileFormat] == "1")
+}
+
 @MainActor @Test func undoSchedulesReloadWhenPageReadFailsAfterApply() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()

@@ -28,8 +28,10 @@ public struct WebPaneView: Sendable {
 /// nothing to hand back.
 public struct WebControlHandoff: Sendable {
   public private(set) var humanHasControl = false
-  public private(set) var agentCommandRunning = false
+  private var activeAgentCommands = 0
   private var agentHasUsedPane = false
+
+  public var agentCommandRunning: Bool { activeAgentCommands > 0 }
 
   public init() {}
 
@@ -46,12 +48,12 @@ public struct WebControlHandoff: Sendable {
   public mutating func beginAgentCommand() -> Bool {
     guard !humanHasControl else { return false }
     agentHasUsedPane = true
-    agentCommandRunning = true
+    activeAgentCommands += 1
     return true
   }
 
   public mutating func finishAgentCommand() {
-    agentCommandRunning = false
+    activeAgentCommands = max(0, activeAgentCommands - 1)
   }
 
   public mutating func handBack() {
@@ -62,6 +64,128 @@ public struct WebControlHandoff: Sendable {
   /// person has taken control, while the person's own commands continue.
   public func allowsCommandStep(agentCommand: Bool) -> Bool {
     !agentCommand || !humanHasControl
+  }
+}
+
+/// Serializes commands that move or read a whole web page in one pane, in FIFO order.
+/// Commands that only look at the page, or target another pane, do not wait.
+@MainActor public final class WebPaneTurns {
+  private final class Waiter {
+    let id: UInt64
+    let agent: Bool
+    var continuation: CheckedContinuation<Void, any Error>?
+    var timer: Task<Void, Never>?
+
+    init(id: UInt64, agent: Bool, continuation: CheckedContinuation<Void, any Error>) {
+      self.id = id
+      self.agent = agent
+      self.continuation = continuation
+    }
+  }
+
+  private let sleep: @Sendable (ContinuousClock.Instant) async throws -> Void
+  private var busy = false
+  private var nextId: UInt64 = 0
+  private var waiters: [Waiter] = []
+
+  public init() {
+    sleep = { try await Task.sleep(until: $0) }
+  }
+
+  init(sleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void) {
+    self.sleep = sleep
+  }
+
+  var waitingCount: Int { waiters.count }
+
+  /// Whether `command` moves or reads the whole page and must wait its turn in the pane.
+  public nonisolated static func needsTurn(_ command: WebCommandParams) -> Bool {
+    switch command.command {
+    case .navigate, .scroll, .read: true
+    case .screenshot: command.args["fullPage"] == .bool(true)
+    default: false
+    }
+  }
+
+  public func run<T>(
+    if needsTurn: Bool, agent: Bool, deadline: ContinuousClock.Instant,
+    _ body: () async throws -> T
+  ) async throws -> T {
+    guard needsTurn else { return try await body() }
+    try await acquire(agent: agent, deadline: deadline)
+    defer { release() }
+    try Task.checkCancellation()
+    return try await body()
+  }
+
+  /// Evicts waiting agent commands when the person takes over; the person's own commands stay.
+  public func personTookOver() {
+    let taken = waiters.filter(\.agent)
+    waiters.removeAll(where: \.agent)
+    let error = ClientFailure.webHost(
+      .human_took_over, "A person has control of this web pane. Wait for hand-back.")
+    for waiter in taken { finish(waiter, throwing: error) }
+  }
+
+  public func cancelAll() {
+    let pending = waiters
+    waiters.removeAll()
+    for waiter in pending { finish(waiter, throwing: CancellationError()) }
+  }
+
+  private func acquire(agent: Bool, deadline: ContinuousClock.Instant) async throws {
+    try Task.checkCancellation()
+    if !busy {
+      busy = true
+      return
+    }
+    let id = nextId
+    nextId &+= 1
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<Void, any Error>) in
+        if Task.isCancelled {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        let waiter = Waiter(id: id, agent: agent, continuation: continuation)
+        waiters.append(waiter)
+        waiter.timer = Task { @MainActor [weak self] in
+          // ignored: the timer was cancelled when the waiter left the line
+          guard (try? await self?.sleep(deadline)) != nil else { return }
+          self?.fail(
+            id: id,
+            error: ClientFailure.webHost(.internal_error, "The web command timed out."))
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in self?.fail(id: id, error: CancellationError()) }
+    }
+  }
+
+  private func release() {
+    guard !waiters.isEmpty else {
+      busy = false
+      return
+    }
+    finish(waiters.removeFirst())
+  }
+
+  private func fail(id: UInt64, error: any Error) {
+    guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+    finish(waiters.remove(at: index), throwing: error)
+  }
+
+  private func finish(_ waiter: Waiter, throwing error: (any Error)? = nil) {
+    waiter.timer?.cancel()
+    waiter.timer = nil
+    guard let continuation = waiter.continuation else { return }
+    waiter.continuation = nil
+    if let error {
+      continuation.resume(throwing: error)
+    } else {
+      continuation.resume()
+    }
   }
 }
 
@@ -116,11 +240,14 @@ public struct WebHostOutput: Sendable {
 
 extension EngineClient {
   func applyWebSnapshot(panes: [Pane]) {
-    // A snapshot says nothing of an agent's past use of a pane: what was heard of it is kept.
+    // A snapshot says nothing of a page's console or of an agent's past use of the pane: what was
+    // heard of them is kept. Who drives it now is told again.
     let known = webPanes
     webPanes = Dictionary(
       uniqueKeysWithValues: panes.filter { $0.mode == .web }.map {
-        ($0.paneId, WebPaneView(agentHasDriven: known[$0.paneId]?.agentHasDriven == true))
+        var view = known[$0.paneId] ?? WebPaneView()
+        (view.agentDriving, view.drivingDomain) = (false, nil)
+        return ($0.paneId, view)
       })
   }
 

@@ -540,9 +540,8 @@ extension EngineClient {
   ) async throws -> FileRevertResult {
     try await takeEditorCommand(fileId)
     // Asked now: what was typed and sent just before made a new revision.
-    guard let revision = editorFiles[fileId]?.file.revision else {
-      throw ClientFailure.invalidSnapshot
-    }
+    guard let view = editorFiles[fileId] else { throw ClientFailure.invalidSnapshot }
+    let revision = view.textRevision ?? view.file.revision
     let result = try await sendEditorCommand(
       .fileRevert,
       FileRevertParams(
@@ -614,9 +613,8 @@ extension EngineClient {
   @discardableResult
   public func formatEditorFile(_ fileId: String) async throws -> FileFormatResult {
     try await takeEditorCommand(fileId)
-    guard let revision = editorFiles[fileId]?.file.revision else {
-      throw ClientFailure.invalidSnapshot
-    }
+    guard let view = editorFiles[fileId] else { throw ClientFailure.invalidSnapshot }
+    let revision = view.textRevision ?? view.file.revision
     let result = try await sendEditorCommand(
       .fileFormat,
       FileFormatParams(

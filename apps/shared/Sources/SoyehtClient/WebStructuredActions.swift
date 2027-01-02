@@ -35,8 +35,17 @@
     private var acceptedReferences: Set<String> = []
     private var acceptedGeneration: UInt64?
     private var navigations: UInt64 = 0
+    /// Runs a script in the isolated world. A test puts another one here.
+    var runScript: @MainActor (String, [String: Any]) async throws -> Any?
 
-    public init(webView: WKWebView) { self.webView = webView }
+    public init(webView: WKWebView) {
+      self.webView = webView
+      let world = self.world
+      runScript = { script, arguments in
+        try await webView.callAsyncJavaScript(
+          script, arguments: arguments, in: nil, contentWorld: world)
+      }
+    }
 
     public func navigationStarted() {
       navigations &+= 1
@@ -46,14 +55,8 @@
 
     public func snapshot(generation: UInt64) async throws -> JsonValue {
       let start = navigations
-      let capture: SnapshotCapture
-      do {
-        capture = try await decoded(
-          script: Self.snapshotScript, arguments: ["generation": String(generation)])
-      } catch {
-        try requireSamePage(since: start)
-        throw error
-      }
+      let capture: SnapshotCapture = try await decoded(
+        script: Self.snapshotScript, arguments: ["generation": String(generation)])
       try requireSamePage(since: start)
       acceptedGeneration = generation
       acceptedReferences = Set(capture.nodes.map(\.ref))
@@ -141,13 +144,18 @@
     private func decoded<T: Decodable>(
       script: String, arguments: [String: Any]
     ) async throws -> T {
-      let raw = try await webView.callAsyncJavaScript(
-        script, arguments: arguments, in: nil, contentWorld: world)
-      guard let json = raw as? String, let data = json.data(using: .utf8) else {
-        throw ClientFailure.webHost(.internal_error, "The page returned an invalid result.")
-      }
-      do { return try JSONDecoder().decode(T.self, from: data) } catch {
-        throw ClientFailure.webHost(.internal_error, "The page returned an invalid result.")
+      let start = navigations
+      do {
+        let raw = try await runScript(script, arguments)
+        guard let json = raw as? String, let data = json.data(using: .utf8) else {
+          throw ClientFailure.webHost(.internal_error, "The page returned an invalid result.")
+        }
+        do { return try JSONDecoder().decode(T.self, from: data) } catch {
+          throw ClientFailure.webHost(.internal_error, "The page returned an invalid result.")
+        }
+      } catch {
+        try requireSamePage(since: start)
+        throw error
       }
     }
 

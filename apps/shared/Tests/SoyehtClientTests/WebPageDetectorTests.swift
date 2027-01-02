@@ -272,6 +272,41 @@
     }
   }
 
+  @Test @MainActor func anActionInterruptedByNavigationReportsStaleReference() async throws {
+    let fixture = await WebPageFixture.loaded(
+      WebTestPages.page(body: "<button>Go</button>", script: ""))
+    let snapshot = try await fixture.actions.snapshot(generation: 1)
+    let button = try #require(snapshotRef(in: snapshot, matching: "name", value: "Go"))
+    let run = fixture.actions.runScript
+    defer { fixture.actions.runScript = run }
+    let ended = NSError(
+      domain: WKError.errorDomain, code: WKError.javaScriptResultTypeIsUnsupported.rawValue)
+
+    fixture.actions.runScript = { _, _ in
+      fixture.actions.navigationStarted()
+      throw ended
+    }
+    do {
+      try await fixture.actions.perform(
+        .click, args: .object(["ref": .string(button)]), generation: 1)
+      Issue.record("expected stale_reference")
+    } catch let ClientFailure.webHost(kind, _) {
+      #expect(kind == .stale_reference)
+    }
+
+    // A click that succeeds and triggers navigation is not stale.
+    fixture.actions.runScript = run
+    let second = try await fixture.actions.snapshot(generation: 2)
+    let button2 = try #require(snapshotRef(in: second, matching: "name", value: "Go"))
+    fixture.actions.runScript = { script, arguments in
+      let result = try await run(script, arguments)
+      fixture.actions.navigationStarted()
+      return result
+    }
+    try await fixture.actions.perform(
+      .click, args: .object(["ref": .string(button2)]), generation: 2)
+  }
+
   @Test @MainActor func theDetectorSeesAGlobalAndANodeAddedToThePage() async throws {
     let fixture = WebPageFixture()
     await fixture.load(
