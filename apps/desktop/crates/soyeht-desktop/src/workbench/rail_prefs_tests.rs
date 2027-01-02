@@ -5,7 +5,9 @@ use super::{
     keyboard_tests::{Person, composer, window_itself},
     machines::testing,
 };
-use crate::{destination::Destination, open_menu::Menu, prefs::Section, shortcuts::ON_MAC};
+use crate::{
+    destination::Destination, open_menu::Menu, prefs::Section, shortcuts::ON_MAC, theme::elevation,
+};
 use gpui::{
     Focusable, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px, size,
 };
@@ -230,6 +232,31 @@ fn a_short_rail_brings_the_selected_place_on_screen(cx: &mut TestAppContext) {
     person.window.simulate_resize(size(px(960.), px(320.)));
     person.does(|_, _, cx| cx.notify());
     assert!(gear_is_below(&mut person, "rail-Screenplays"));
+}
+
+#[gpui::test]
+fn the_side_bar_never_cuts_the_shadow_of_the_open_place(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::window(cx, false), cx);
+    let reach = px(elevation::RAIL.dark_offset + elevation::RAIL.dark_blur);
+    for height in [800., 400.] {
+        person.window.simulate_resize(size(px(960.), px(height)));
+        for (place, button) in [
+            (Destination::Agents, "rail-Agents"),
+            (Destination::Phone, "rail-iPhone"),
+            (Destination::Screenplays, "rail-Screenplays"),
+        ] {
+            person.does(|this, _, cx| this.select_destination(place, cx));
+            let list = person.window.debug_bounds("rail-places").unwrap();
+            let shadow = person.window.debug_bounds(button).unwrap().dilate(reach);
+            assert!(
+                list.left() <= shadow.left()
+                    && shadow.right() <= list.right()
+                    && list.top() <= shadow.top()
+                    && shadow.bottom() <= list.bottom(),
+                "{button} at {height}: {shadow:?} in {list:?}"
+            );
+        }
+    }
 }
 
 #[gpui::test]

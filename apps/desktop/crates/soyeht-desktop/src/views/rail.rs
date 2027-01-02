@@ -19,6 +19,9 @@ use gpui::{
     prelude::FluentBuilder, px, rgb,
 };
 
+/// How far the shadow of the raised button reaches past it.
+const SHADOW_REACH: f32 = elevation::RAIL.dark_offset + elevation::RAIL.dark_blur;
+
 /// The list of the places, which scrolls in a window too short for all of them.
 #[derive(Default)]
 pub(crate) struct RailPlaces {
@@ -47,7 +50,19 @@ impl Workbench {
         let reachable = self.rail_reachable();
         let places: Vec<AnyElement> = Destination::ALL
             .into_iter()
-            .map(|place| rail_stop(self.rail_button(place, palette, cx), reachable, palette))
+            .map(|place| {
+                // The raised button's shadow reaches past it: each row keeps that room, or the
+                // clip of the list cuts the shadow to a square.
+                div()
+                    .p(px(SHADOW_REACH))
+                    .mb(px(space::X6 - 2.0 * SHADOW_REACH))
+                    .child(rail_stop(
+                        self.rail_button(place, palette, cx),
+                        reachable,
+                        palette,
+                    ))
+                    .into_any_element()
+            })
             .collect();
         // A ring opens the usage of its provider, as on the Mac.
         let rings: Vec<AnyElement> = self
@@ -82,18 +97,19 @@ impl Workbench {
             // The rail is as tall as the panes beside it, and its buttons sit inside that.
             .pt(px(pane_layout::SCREEN_PADDING
                 + pane_layout::GRID_PADDING
-                + space::X12))
+                + space::X12
+                - SHADOW_REACH))
             .pb(px(pane_layout::SCREEN_PADDING
                 + pane_layout::GRID_PADDING
                 + space::X12))
-            .px(px(space::X8))
             .child(
                 column()
                     .id("rail-places")
+                    .debug_selector(|| "rail-places".into())
                     .flex_1()
+                    .w_full()
                     .min_h_0()
                     .items_center()
-                    .gap(px(space::X6))
                     .overflow_y_scroll()
                     .track_scroll(&self.rail_places.scroll)
                     .children(places),
