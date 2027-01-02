@@ -272,14 +272,20 @@ impl View {
 
     /// The turn was interrupted: the calls no record ended stopped with it.
     fn stop_running(&mut self) {
-        let running: Vec<String> = self
-            .held
-            .iter()
-            .filter(|held| held.item.kind == RenderedItemKind::ToolCall)
-            .filter_map(|held| held.item.tool.as_ref())
-            .filter(|tool| tool.status == ToolStatus::InProgress)
-            .map(|tool| tool.tool_call_id.clone())
-            .collect();
+        let mut running = Vec::new();
+        for held in &self.held {
+            let Some(tool) = held.item.tool.as_ref() else {
+                continue;
+            };
+            let open = match held.item.kind {
+                RenderedItemKind::ToolCall => tool.status == ToolStatus::InProgress,
+                RenderedItemKind::PermissionRequest => tool.status == ToolStatus::Pending,
+                _ => false,
+            };
+            if open && !running.contains(&tool.tool_call_id) {
+                running.push(tool.tool_call_id.clone());
+            }
+        }
         for call_id in running {
             self.settle(&call_id, true);
         }

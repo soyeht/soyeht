@@ -185,6 +185,17 @@ fn a_folder_that_cannot_be_read_is_an_error_and_a_missing_one_is_not() {
         denied.unwrap_err().kind(),
         std::io::ErrorKind::PermissionDenied
     );
+
+    let agy = harness("registry.antigravity-acp").unwrap();
+    let brain = home.join(".gemini/antigravity/brain");
+    fs::create_dir_all(&brain).unwrap();
+    fs::set_permissions(&brain, fs::Permissions::from_mode(0o000)).unwrap();
+    let agy_denied = (agy.locate)(&home, SESSION);
+    fs::set_permissions(&brain, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        agy_denied.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
 }
 
 fn claude_tail(path: PathBuf) -> Tail {

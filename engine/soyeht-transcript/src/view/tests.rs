@@ -269,6 +269,31 @@ fn an_interrupted_turn_leaves_no_call_running() {
 }
 
 #[test]
+fn a_cancelled_turn_settles_a_pending_question_without_a_tool_call() {
+    let mut view = View::default();
+    let allow = PermissionChoice {
+        keys: "1".into(),
+        label: "Allow".into(),
+        kind: PermissionOptionKind::AllowOnce,
+    };
+    let cancel = Draft::TurnEnd {
+        id: "end".into(),
+        at: None,
+        reason: TurnStopReason::Cancelled,
+    };
+    view.apply(vec![question("c1", vec![allow])], 0, false, false);
+    assert!(view.asked_since(view.last_seq()));
+    view.apply(vec![cancel], 0, false, false);
+    let item = &view.page(None, None).items[0];
+    assert_eq!(
+        item.tool.as_ref().map(|t| t.status.clone()),
+        Some(ToolStatus::Failed)
+    );
+    assert_eq!(item.options.as_ref().map(Vec::len), Some(0));
+    assert!(!view.asked_since(view.last_seq()));
+}
+
+#[test]
 fn a_long_batch_does_not_hold_items_past_the_window_while_applying() {
     let mut view = View::default();
     let mut drafts = vec![tool("t0")];

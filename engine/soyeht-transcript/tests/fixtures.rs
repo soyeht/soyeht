@@ -177,6 +177,28 @@ fn read_records(decoder: &mut dyn Decoder, view: &mut View, records: &[Value]) -
     view.last_seq()
 }
 
+/// The ids of the items decoded when the harness writes its whole list again, which starts nothing
+/// again for a client that has the view up to `seq`.
+fn list_written_again(
+    decoder: &mut dyn Decoder,
+    view: &mut View,
+    seq: u64,
+    list: &[Value],
+) -> Vec<String> {
+    let mut next = Vec::new();
+    assert!(decoder.record(0, &json!({"$set": {"messages": list}}), &mut next));
+    let ids = next.iter().filter_map(Draft::item_id);
+    let ids = ids.map(str::to_owned).collect();
+    view.apply(next, 0, false, false);
+    assert!(!view.page(Some(seq), None).reset);
+    ids
+}
+
+fn drawn(view: &View) -> Vec<String> {
+    let items = view.page(None, None).items.into_iter();
+    items.map(|item| item.local_id).collect()
+}
+
 #[test]
 fn full_message_list_past_the_window_decodes_only_changes_without_reset() {
     let mut dec = decoder("registry.gemini");
@@ -195,13 +217,49 @@ fn full_message_list_past_the_window_decodes_only_changes_without_reset() {
     let last = list.len() - 1;
     list[last] = msg(last, "edited");
     list.push(msg(last + 1, "new"));
-    let mut next = Vec::new();
-    assert!(dec.record(0, &json!({"$set": {"messages": list}}), &mut next));
-    let ids: Vec<_> = next.iter().filter_map(Draft::item_id).collect();
+    let ids = list_written_again(dec.as_mut(), &mut view, seq, &list);
     assert_eq!(ids, [format!("m{last}"), format!("m{}", last + 1)]);
-    assert!(!next.iter().any(|d| matches!(d, Draft::Truncate { .. })));
-    view.apply(next, 0, false, false);
-    assert!(!view.page(Some(seq), None).reset);
+}
+
+fn gemini_tool_message(i: usize) -> Value {
+    json!({
+        "id": format!("m{i}"),
+        "type": "gemini",
+        "content": "step",
+        "toolCalls": [{"id": format!("c{i}"), "name": "run",
+            "args": {"command": "ls"}, "status": "success"}]
+    })
+}
+
+#[test]
+fn full_message_list_with_tool_calls_past_window_does_not_reset() {
+    let mut dec = decoder("registry.gemini");
+    let mut view = View::default();
+    let count = RENDERED_VIEW_WINDOW_ITEMS / 2 + 10;
+    let mut list: Vec<Value> = (0..count).map(gemini_tool_message).collect();
+    let seq = read_records(dec.as_mut(), &mut view, &list);
+
+    list.push(json!({"id": "m_new", "type": "user", "content": "next"}));
+    assert_eq!(
+        list_written_again(dec.as_mut(), &mut view, seq, &list),
+        ["m_new"]
+    );
+
+    // A reader that began in the middle of the file takes the older messages the list gives it.
+    let mut late = decoder("registry.gemini");
+    let mut short = View::default();
+    read_records(late.as_mut(), &mut short, &list[count - 2..]);
+    let set = json!({"$set": {"messages": list}});
+    read_records(late.as_mut(), &mut short, std::slice::from_ref(&set));
+    let oldest = count + 1 - RENDERED_VIEW_WINDOW_ITEMS / 2;
+    assert_eq!(
+        short.page(None, None).items[0].local_id,
+        format!("m{oldest}")
+    );
+    // Told again, the list changes nothing.
+    let mut again = Vec::new();
+    assert!(late.record(0, &set, &mut again));
+    assert!(again.is_empty());
 }
 
 #[test]
@@ -238,17 +296,7 @@ fn set_messages_rewind_into_evicted_tool_history_keeps_remaining_messages() {
     let mut dec = decoder("registry.gemini");
     let mut view = View::default();
     let count = RENDERED_VIEW_WINDOW_ITEMS / 2 + 10;
-    let history: Vec<Value> = (0..count)
-        .map(|i| {
-            json!({
-                "id": format!("m{i}"),
-                "type": "gemini",
-                "content": "step",
-                "toolCalls": [{"id": format!("c{i}"), "name": "run",
-                    "args": {"command": "ls"}, "status": "success"}]
-            })
-        })
-        .collect();
+    let history: Vec<Value> = (0..count).map(gemini_tool_message).collect();
     read_records(dec.as_mut(), &mut view, &history);
 
     let mut rewound = history[..2].to_vec();
@@ -256,13 +304,7 @@ fn set_messages_rewind_into_evicted_tool_history_keeps_remaining_messages() {
     let mut update = Vec::new();
     assert!(dec.record(0, &json!({"$set": {"messages": rewound}}), &mut update));
     view.apply(update, 0, false, false);
-    let ids: Vec<_> = view
-        .page(None, None)
-        .items
-        .into_iter()
-        .map(|item| item.local_id)
-        .collect();
-    assert_eq!(ids, ["m0", "c0", "m1", "c1", "m2_new"]);
+    assert_eq!(drawn(&view), ["m0", "c0", "m1", "c1", "m2_new"]);
 }
 
 #[test]
@@ -280,13 +322,7 @@ fn turn_ends_without_turn_id_use_their_file_offset() {
     assert!(dec.record(300, &done, &mut drafts));
     let mut view = View::default();
     view.apply(drafts, 0, false, false);
-    let ids: Vec<_> = view
-        .page(None, None)
-        .items
-        .into_iter()
-        .map(|item| item.local_id)
-        .collect();
-    assert_eq!(ids, ["o0", "o100#end", "o200", "o300#end"]);
+    assert_eq!(drawn(&view), ["o0", "o100#end", "o200", "o300#end"]);
 }
 
 #[test]
@@ -337,17 +373,24 @@ fn a_call_never_answered_does_not_take_the_answer_of_the_next_turn() {
             json!({"step_index": 13, "source": "MODEL", "type": "PLANNER_RESPONSE",
                 "tool_calls": [{"name": "run", "args": {}}]}),
             json!({"step_index": 14, "source": "MODEL", "type": "RUN_COMMAND", "status": "DONE"}),
+            json!({"step_index": 15, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "tool_calls": [{"name": "run", "args": {}}]}),
+            json!({"step_index": 16, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "content": "done"}),
         ],
     );
-    let calls = view.page(None, None).items;
-    let completed: Vec<_> = calls
-        .iter()
-        .filter(|item| {
-            item.tool
-                .as_ref()
-                .is_some_and(|tool| tool.status == ToolStatus::Completed)
-        })
-        .map(|item| item.local_id.as_str())
+    let items = view.page(None, None).items.into_iter();
+    let statuses: Vec<_> = items
+        .filter_map(|item| Some((item.local_id, item.tool?.status)))
         .collect();
-    assert_eq!(completed, ["s10c0", "s13c0"]);
+    let expected = [
+        ("s10c0", ToolStatus::Completed),
+        ("s10c1", ToolStatus::Failed),
+        ("s13c0", ToolStatus::Completed),
+        ("s15c0", ToolStatus::Failed),
+    ];
+    assert_eq!(
+        statuses,
+        expected.map(|(id, status)| (id.to_owned(), status))
+    );
 }
