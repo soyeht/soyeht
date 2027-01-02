@@ -19,6 +19,9 @@ use soyeht_client::avatar_settings::{Choices, ProviderRow, Sheet, language_name}
 /// Under each list of choices: the lists show what works now.
 const MORE_CHOICES: &str = "Only what works on this device is listed. Install a model in Preferences, under Voice, for more.";
 
+/// In place of a list with nothing in it.
+const NO_CHOICES: &str = "Nothing is installed yet. Install a model in Preferences, under Voice.";
+
 /// Its model is not installed yet, and the chosen provider needs it.
 const MODEL_NOT_READY: &str =
     "Its model is not ready. Install it in Preferences, under Voice, or choose another.";
@@ -157,7 +160,12 @@ fn providers(drawing: &Drawing, list: Providers, cx: &mut Context<Workbench>) ->
             },
         ));
     }
-    section.child(small(palette, MORE_CHOICES))
+    let note = if list.rows.is_empty() {
+        NO_CHOICES
+    } else {
+        MORE_CHOICES
+    };
+    section.child(small(palette, note))
 }
 
 /// One provider: a mark of whether it is the chosen one, its name and what it is, then what the
