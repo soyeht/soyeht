@@ -40,6 +40,7 @@ mod pane_questions;
 mod small_card_tests;
 pub(crate) use conflict::{ConflictKeys, focus_conflict_choices, keyboard_button};
 pub(crate) use markdown::Replies;
+pub(crate) use rail::RailPlaces;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;

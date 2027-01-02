@@ -88,6 +88,7 @@ pub struct Workbench {
     pub(crate) focus: FocusHandle,
     pub(crate) destination: Destination,
     pub(crate) rail_open: bool,
+    pub(crate) rail_places: crate::views::RailPlaces,
     pub(crate) menus: OpenMenu,
     /// What the open harness switch popover has chosen so far.
     pub(crate) switch: Option<SwitchDraft>,
@@ -251,6 +252,7 @@ impl Workbench {
             focus: cx.focus_handle(),
             destination: Destination::default(),
             rail_open: true,
+            rail_places: crate::views::RailPlaces::default(),
             menus: OpenMenu::default(),
             switch: None,
             race: crate::race_flow::RaceUi::default(),
