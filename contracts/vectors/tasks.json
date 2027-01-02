@@ -444,6 +444,13 @@
       "text": "9 tasks · 2 in progress · 2 need you"
     },
     {
+      "taskIds": [
+        "WS-6"
+      ],
+      "attention": 1,
+      "text": "1 task · 0 in progress · 1 needs you"
+    },
+    {
       "taskIds": [],
       "attention": 0,
       "text": "0 tasks · 0 in progress · 0 need you"
