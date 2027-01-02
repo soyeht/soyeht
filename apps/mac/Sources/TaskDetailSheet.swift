@@ -178,6 +178,10 @@ struct TaskDetailSheet: View {
 
   private func attempts(_ values: [Attempt]) -> some View {
     DetailGroup(title: "Attempts") {
+      if values.isEmpty {
+        Text("No attempts yet.").font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+      }
       ForEach(values, id: \.n) { attempt in
         VStack(alignment: .leading, spacing: 3) {
           Text(TaskPresentation.attemptLine(attempt)).font(
