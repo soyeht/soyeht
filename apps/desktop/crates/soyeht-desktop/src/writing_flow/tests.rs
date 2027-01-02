@@ -170,6 +170,21 @@ fn place_caret(window: &mut VisualTestContext, workbench: &Entity<Workbench>, at
     });
 }
 
+/// A press in the room under a short text gives the document the keyboard, with the caret after
+/// its text, so that what is typed next is written.
+#[gpui::test]
+fn a_press_under_the_text_of_a_document_writes_there(cx: &mut TestAppContext) {
+    for kind in ["text", "screenplay", "presentation"] {
+        let (workbench, window) = open_writing(cx, kind, &["ab"], 1, false);
+        place_caret(window, &workbench, 0);
+        let page = window.debug_bounds("writing-page").unwrap();
+        let under = page.bottom_center() - gpui::point(gpui::px(0.0), gpui::px(8.0));
+        window.simulate_click(under, gpui::Modifiers::default());
+        window.simulate_input("c");
+        assert_eq!(held(window, &workbench).0, "abc", "{kind}");
+    }
+}
+
 fn assume_kinds(
     window: &mut VisualTestContext,
     workbench: &Entity<Workbench>,

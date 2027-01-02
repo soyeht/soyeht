@@ -10,7 +10,7 @@ use super::{
     ui::{bounds_probe, chrome_text, mono_label, pressable},
 };
 use crate::{
-    composer_field::ComposerField,
+    composer_field::{ComposerField, focus_on_press},
     theme::{Palette, desktop, fonts, pane_interior, pane_layout, radius, space, type_scale},
     workbench::Workbench,
 };
@@ -304,6 +304,7 @@ impl Look<'_> {
         scroll: &ScrollHandle,
     ) -> AnyElement {
         let palette = self.palette;
+        let well = focus_on_press(placed(stage), &field);
         let text = div()
             .id(id("presentation-source", self.pane_id))
             .size_full()
@@ -317,7 +318,7 @@ impl Look<'_> {
             .text_color(rgb(palette.ink))
             .cursor_text()
             .child(field);
-        placed(stage)
+        well.debug_selector(|| "writing-page".into())
             .rounded(px(radius::CONTROL))
             .border(px(desktop::HAIRLINE))
             .border_color(rgb(palette.well))

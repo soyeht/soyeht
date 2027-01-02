@@ -14,6 +14,7 @@ use super::{
     ui::{header_bar, hint, pressable},
 };
 use crate::{
+    composer_field::focus_on_press,
     neo,
     open_menu::Menu,
     theme::{Palette, desktop, fonts, pane_layout, radius, space, type_scale},
@@ -210,6 +211,8 @@ impl Workbench {
             focused && takes_keys && !screenplay && field.read(cx).draft().has_selection();
         let scroll = self.panes.of(pane_id).writing.scroll.clone();
         let toolbar = selected.then(|| self.writing_toolbar(palette, pane_id, cx));
+        // The page is the field's well: most of a new document is the room under its text.
+        let well = focus_on_press(div(), &field).debug_selector(|| "writing-page".into());
         let column = if screenplay {
             // The page of a screenplay is set in Courier Prime at the Mac's size, and its margins
             // are the Mac's share of the page, so that a narrow pane keeps the same proportions.
@@ -242,8 +245,7 @@ impl Workbench {
             .pane_scroll_y()
             .track_scroll(&scroll)
             .child(
-                div()
-                    .w_full()
+                well.w_full()
                     .min_h_full()
                     .flex()
                     .justify_center()
