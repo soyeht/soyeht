@@ -7,6 +7,17 @@ use soyeht_lsp::RequestKind;
 use soyeht_protocol::LspState;
 use soyeht_store::test_support::commits_made_here;
 
+/// The file `id`, open and already told to the server.
+fn file_the_server_has(core: &mut Core, key: &str, id: &str) -> EditorFile {
+    let file = open_rust_file(core, id);
+    core.sync_language_document(key, &file).unwrap();
+    language_mut(&mut core.languages, key)
+        .unwrap()
+        .pending_writes
+        .clear();
+    file
+}
+
 /// `shared.rs`, open in the pane `left`.
 fn shared_file_on_the_left(core: &mut Core) -> EditorFile {
     let mut first = open_rust_file(core, "f1");
@@ -392,12 +403,7 @@ fn retrying_file_format_with_same_idempotency_key_returns_receipt() {
 #[test]
 fn opening_another_file_during_idle_grace_closes_the_last_closed_document() {
     let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
-    let first = open_rust_file(&mut core, "first");
-    core.sync_language_document(&key, &first).unwrap();
-    language_mut(&mut core.languages, &key)
-        .unwrap()
-        .pending_writes
-        .clear();
+    let first = file_the_server_has(&mut core, &key, "first");
     core.editor.remove_pane("agent");
     parking::files_left(&mut core, &["first".into()]);
     assert!(
@@ -441,12 +447,7 @@ fn published_diagnostic(uri: &str, message: &str) -> Vec<u8> {
 #[test]
 fn late_diagnostics_during_idle_grace_are_ignored_for_closed_files() {
     let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
-    let file = open_rust_file(&mut core, "only");
-    core.sync_language_document(&key, &file).unwrap();
-    language_mut(&mut core.languages, &key)
-        .unwrap()
-        .pending_writes
-        .clear();
+    let file = file_the_server_has(&mut core, &key, "only");
 
     core.editor.remove_pane("agent");
     parking::files_left(&mut core, &["only".into()]);
