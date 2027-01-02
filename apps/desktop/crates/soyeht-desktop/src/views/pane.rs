@@ -332,14 +332,13 @@ impl Workbench {
         title
             .id(id("pane-title", &pane.pane_id))
             .debug_selector(|| "pane-title".to_owned())
-            .truncate()
             .tooltip(hint("Double-click to rename", palette))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
                     this.begin_rename(target.clone(), &name, window, cx);
                 }
             }))
-            .child(SharedString::from(pane.name.clone()))
+            .child(cut(pane.name.clone()))
             .into_any_element()
     }
 
