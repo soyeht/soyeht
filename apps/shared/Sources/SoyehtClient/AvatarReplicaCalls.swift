@@ -21,11 +21,12 @@ extension AvatarReplica {
     let params = AvatarCreateParams(
       name: name, kind: Self.uploadedAvatarKind, picture: reference,
       idempotencyKey: idempotencyKey)
+    let started = changes.count
     let created = try await client.mutation(
       .avatarCreate, params,
       attachments: [WebHostAttachment(reference: reference, bytes: picture.png)]
     ).decoded(AvatarCreateResult.self).avatar
-    record(created)
+    record(created, since: started)
     do {
       try cache.keep(picture, for: created.avatarId)
     } catch {
@@ -39,9 +40,10 @@ extension AvatarReplica {
   ) async throws -> Avatar {
     let params = AvatarRenameParams(
       avatarId: avatarId, name: name, idempotencyKey: UUID().uuidString)
+    let started = changes.count
     let renamed = try await client.mutation(.avatarRename, params)
       .decoded(AvatarRenameResult.self).avatar
-    record(renamed)
+    record(renamed, since: started)
     return renamed
   }
 

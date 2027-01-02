@@ -307,3 +307,94 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
   await refresh.value
   #expect(client.avatarFace.providers.count == 2)
 }
+
+private func changedEvent(
+  _ avatarId: String, avatar: Avatar? = nil, binding: AvatarBinding? = nil, removed: Bool? = nil
+) -> AvatarChangedEvent {
+  AvatarChangedEvent(
+    eventId: "ev-\(avatarId)", at: "2026-12-01T10:00:01Z", avatarId: avatarId, avatar: avatar,
+    binding: binding, removed: removed)
+}
+
+@MainActor @Test func aLateFaceOrRenameReplyDoesNotOverwriteOrResurrectAnEvent() async throws {
+  let (client, model, _) = await bench()
+  client.avatarFace.apply(AvatarModelsStatus(models: [], installing: false))
+  let building = try JsonValue.encoded(
+    AvatarBuildResult(avatar: avatar(build: AvatarBuild(state: "building"))))
+  let buildGate = holdRequest(.avatarFramesGenerate, returning: building, on: client)
+
+  let making = Task { await model.perform() }
+  await buildGate.started.wait()
+  client.avatars.apply(
+    changedEvent(
+      "a1", avatar: avatar(build: AvatarBuild(state: "failed", failure: "provider_unreachable"))))
+  await buildGate.release.open()
+  await making.value
+  #expect(client.avatars.avatar("a1")?.build?.state == "failed")
+  #expect(model.state.action == .tryAgain)
+
+  let renamed = try JsonValue.encoded(
+    AvatarRenameResult(
+      avatar: Avatar(
+        avatarId: "a1", name: "Renamed", kind: "uploaded",
+        sourceHash: String(repeating: "a", count: 64), createdAt: "2026-12-01T10:00:00Z")))
+  let renameGate = holdRequest(.avatarRename, returning: renamed, on: client)
+  let renaming = Task { try await client.avatars.rename("a1", to: "Renamed", through: client) }
+  await renameGate.started.wait()
+  client.avatars.apply(changedEvent("a1", removed: true))
+  await renameGate.release.open()
+  _ = try await renaming.value
+  #expect(client.avatars.avatar("a1") == nil)
+}
+
+@MainActor @Test func aLateInstallReplyDoesNotOverwriteANewerModelsEvent() async throws {
+  let (client, model, engine) = await bench()
+  var installing = engine.models
+  installing.installing = true
+  let gate = holdRequest(.avatarModelsInstall, returning: try .encoded(installing), on: client)
+
+  let install = Task { await model.perform() }
+  await gate.started.wait()
+  try client.avatarFace.applyStatus(
+    .encoded(
+      AvatarModelsStatus(
+        models: [AvatarModel(id: "face-detector", installed: true)], installing: false)))
+  await gate.release.open()
+  await install.value
+  #expect(client.avatarFace.models?.installing == false)
+  #expect(model.state.action == .makeFace)
+}
+
+@MainActor @Test func aListReplyKeepsEventsThatArrivedWhileItWasInFlight() async throws {
+  let (client, _, _) = await bench()
+  let staleList = try JsonValue.encoded(
+    AvatarListResult(avatars: [avatar(build: AvatarBuild(state: "building"))], bindings: []))
+  let gate = holdRequest(.avatarList, returning: staleList, on: client)
+
+  let refresh = Task { try await client.avatars.refresh(from: client) }
+  await gate.started.wait()
+  let added = Avatar(
+    avatarId: "a2", name: "Noor", kind: "uploaded", sourceHash: String(repeating: "b", count: 64),
+    createdAt: "2026-12-01T10:00:00Z")
+  let bound = AvatarBinding(
+    workspaceId: "w1", avatarId: "a1", harness: "claude", persona: "", revision: "1")
+  client.avatars.apply(
+    changedEvent("a1", avatar: avatar(build: AvatarBuild(state: "ready")), binding: bound))
+  client.avatars.apply(changedEvent("a2", avatar: added))
+  await gate.release.open()
+  try await refresh.value
+
+  #expect(client.avatars.binding(for: "w1")?.avatarId == "a1")
+  #expect(client.avatars.avatar("a1")?.build?.state == "ready")
+  #expect(client.avatars.avatar("a2")?.name == "Noor")
+
+  let withBoth = try JsonValue.encoded(
+    AvatarListResult(avatars: [avatar(), added], bindings: [bound]))
+  let deleteGate = holdRequest(.avatarList, returning: withBoth, on: client)
+  let second = Task { try await client.avatars.refresh(from: client) }
+  await deleteGate.started.wait()
+  client.avatars.apply(changedEvent("a2", removed: true))
+  await deleteGate.release.open()
+  try await second.value
+  #expect(client.avatars.avatar("a2") == nil)
+}

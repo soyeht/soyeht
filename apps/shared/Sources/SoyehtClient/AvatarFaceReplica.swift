@@ -93,9 +93,12 @@ extension AvatarFaceReplica {
   /// person's press of the button asks for. The answer says the install runs; its end is
   /// `avatar.models.changed`.
   public func installModels(through client: EngineClient) async throws {
-    apply(
-      try await client.request(.avatarModelsInstall, .encoded(AvatarModelsInstallParams()))
-        .decoded(AvatarModelsStatus.self))
+    let modelsAt = modelsVersion
+    let status = try await client.request(
+      .avatarModelsInstall, .encoded(AvatarModelsInstallParams())
+    ).decoded(AvatarModelsStatus.self)
+    // An install that ended already has said so with its event.
+    if modelsVersion == modelsAt { apply(status) }
   }
 
   /// Gives the engine the person's key for `providerId` at `endpoint` (the entry's own address
@@ -129,8 +132,9 @@ extension AvatarFaceReplica {
     let params = AvatarFramesGenerateParams(
       avatarId: avatarId, providerId: providerId, endpoint: endpoint, model: model,
       idempotencyKey: UUID().uuidString)
-    client.avatars.record(
-      try await client.mutation(.avatarFramesGenerate, params)
-        .decoded(AvatarBuildResult.self).avatar)
+    let started = client.avatars.changes.count
+    let avatar = try await client.mutation(.avatarFramesGenerate, params)
+      .decoded(AvatarBuildResult.self).avatar
+    client.avatars.record(avatar, since: started)
   }
 }

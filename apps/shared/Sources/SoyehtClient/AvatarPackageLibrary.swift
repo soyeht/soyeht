@@ -121,9 +121,17 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// The client stops: what is queued or waiting to retry ends, and the fetch that is running is
   /// cancelled. Nothing is left that would ask a client that is gone.
   func stop() {
-    for entry in fetching.values { entry.task.cancel() }
-    for current in running.values { current.task.cancel() }
-    fetching.removeAll()
+    cancelFetches { _ in true }
+  }
+
+  private func cancelFetches(where drop: (String) -> Bool) {
+    for key in fetching.keys {
+      let avatarId = String(key.prefix { $0 != "/" })
+      if drop(avatarId) { fetching.removeValue(forKey: key)?.task.cancel() }
+    }
+    for (avatarId, current) in running where drop(avatarId) {
+      current.task.cancel()
+    }
   }
 
   /// As `inTurn`, for a change that cannot fail.
@@ -291,6 +299,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   func forget(keeping library: Set<String>) -> Task<Void, Never> {
     guard isLocal else { return Task {} }
     failed = failed.filter { library.contains($0.key) }
+    cancelFetches { !library.contains($0) }
     let store = store
     return Task {
       await inTurn {
@@ -307,10 +316,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   func forget(_ avatarId: String) -> Task<Void, Never> {
     guard isLocal else { return Task {} }
     failed.removeValue(forKey: avatarId)
-    let prefix = avatarId + "/"
-    for key in fetching.keys where key.hasPrefix(prefix) {
-      fetching.removeValue(forKey: key)?.task.cancel()
-    }
+    cancelFetches { $0 == avatarId }
     let store = store
     return Task {
       await inTurn {
@@ -355,6 +361,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       try await self.inTurn {
         if await Self.keptHash(of: id, in: store) == hash { return false }
         let files = try await Self.fetch(avatar: avatar, reader: reader)
+        try Task.checkCancellation()
         try await Self.keep(files, hash: hash, for: id, in: store)
         return true
       }
@@ -393,6 +400,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     for entry in entries {
       var data = Data()
       while UInt64(data.count) < entry.bytes {
+        try Task.checkCancellation()
         let want = Int(
           min(UInt64(ProtocolLimits.attachmentPayloadBytes), entry.bytes - UInt64(data.count)))
         let chunk: AvatarPackageChunk
