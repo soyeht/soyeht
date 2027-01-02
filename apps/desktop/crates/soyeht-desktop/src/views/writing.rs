@@ -92,8 +92,8 @@ impl Workbench {
             .min_w_0()
             .max_w(px(desktop::PANE_TITLE_MAX_WIDTH))
             .id(id("writing-title", &pane.pane_id))
-            .truncate()
-            .child(SharedString::from(name));
+            .debug_selector(|| "writing-title".to_owned())
+            .child(super::ui::cut(name));
         titled_bar(palette, mark, title)
             .children(count.map(|count| {
                 div()

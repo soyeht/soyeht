@@ -55,6 +55,7 @@ pub(super) fn move_chip(
     let reopens = open.is_some_and(|held| held.is_of(&pane.pane_id));
     let chip = row()
         .id(id("move-chip", &pane.pane_id))
+        .min_w_0()
         .max_w(px(desktop::CHIP_MAX_WIDTH))
         // The header's own gap on each side again: the chip is a word of the header, not part of
         // the status that follows it.

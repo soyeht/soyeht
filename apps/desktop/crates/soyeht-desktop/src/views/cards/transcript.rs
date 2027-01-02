@@ -3,7 +3,7 @@
 use super::super::{
     agent::{MessageRow, row_weight, transcript_row},
     markdown::Replies,
-    ui::disclosure_chevron,
+    ui::{cut, disclosure_chevron},
 };
 use super::{Role, button, caption, turning};
 use crate::{
@@ -192,17 +192,9 @@ impl Workbench {
                     .gap(px(space::X8))
                     .child(disclosure_chevron(expanded, palette.secondary))
                     .child(status_mark(presentation.status, palette))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(SharedString::from(presentation.name.clone())),
-                    )
+                    .child(cut(presentation.name.clone()).font_weight(FontWeight::SEMIBOLD))
                     .children(presentation.model.clone().map(|model| {
-                        div()
-                            .truncate()
-                            .text_color(rgb(palette.secondary))
-                            .child(SharedString::from(format!("\u{b7} {model}")))
+                        cut(format!("\u{b7} {model}")).text_color(rgb(palette.secondary))
                     }))
                     .child(div().flex_1().min_w(px(space::X8)))
                     .child(
