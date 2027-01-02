@@ -253,6 +253,21 @@ fn preferences_sections_and_page_controls_are_keyboard_operable(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_page_of_preferences_scrolls_under_the_close_button(cx: &mut TestAppContext) {
+    let mut person = prefs_with_skill(cx);
+    for section in Section::ALL {
+        person.does(|this, _, cx| this.select_section(section, cx));
+        let close = person.window.debug_bounds("preferences-close").unwrap();
+        let page = person.window.debug_bounds("preferences-page").unwrap();
+        assert!(
+            close.bottom() <= page.top(),
+            "{}: {page:?}",
+            section.title()
+        );
+    }
+}
+
+#[gpui::test]
 fn destructive_buttons_in_preferences_refuse_held_key_repeat(cx: &mut TestAppContext) {
     let mut person = prefs_with_skill(cx);
     person.does(|this, _, cx| this.select_section(Section::Skills, cx));

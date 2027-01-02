@@ -62,18 +62,11 @@ impl Workbench {
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu(cx)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(sidebar)
-                    .child(
-                        div()
-                            .id("preferences-detail")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .child(detail),
-                    )
+                    .child(detail)
                     .child(
                         // At the right of the title's line, where a sheet's header has it.
                         tab_stop(close_button("preferences-close", palette), true, palette)
+                            .debug_selector(|| "preferences-close".to_owned())
                             .absolute()
                             .top(px(
                                 space::X16 + (control::HEIGHT - sheet_tokens::CLOSE_SIZE) / 2.0
@@ -185,8 +178,8 @@ fn section_icon(section: Section) -> Icon {
     }
 }
 
-/// A page of Preferences: its title with the actions that belong to it at the right, the
-/// sentence that says what it is, then its content.
+/// A page of Preferences: its title with the actions that belong to it at the right, then the
+/// sentence that says what it is and its content, which scroll under that line.
 pub(super) fn page(
     palette: &Palette,
     title: &str,
@@ -195,15 +188,20 @@ pub(super) fn page(
     content: Div,
 ) -> Div {
     column()
-        .w_full()
-        .gap(px(space::X16))
-        .py(px(space::X16))
-        .px(px(desktop::PREFERENCES_SIDE_PADDING))
+        .flex_1()
+        .min_w_0()
+        .h_full()
         .child(
             row()
+                .flex_none()
+                .min_h(px(space::X16 + control::HEIGHT))
                 .gap(px(space::X10))
+                .pt(px(space::X16))
+                .pl(px(desktop::PREFERENCES_SIDE_PADDING))
                 // The close button is drawn over the end of this line.
-                .pr(px(sheet_tokens::CLOSE_SIZE + space::X10))
+                .pr(px(desktop::PREFERENCES_SIDE_PADDING
+                    + sheet_tokens::CLOSE_SIZE
+                    + space::X10))
                 .child(
                     div()
                         .flex_1()
@@ -212,10 +210,28 @@ pub(super) fn page(
                 )
                 .children(actions),
         )
-        .children(
-            summary.map(|summary| caption(palette).child(SharedString::from(summary.to_owned()))),
+        .child(
+            column()
+                .id(id("preferences-page", title))
+                .debug_selector(|| "preferences-page".to_owned())
+                .flex_1()
+                .min_h_0()
+                .mt(px(space::X8))
+                .overflow_y_scroll()
+                .child(
+                    column()
+                        .flex_none()
+                        .w_full()
+                        .gap(px(space::X16))
+                        .pt(px(space::X8))
+                        .pb(px(space::X16))
+                        .px(px(desktop::PREFERENCES_SIDE_PADDING))
+                        .children(summary.map(|summary| {
+                            caption(palette).child(SharedString::from(summary.to_owned()))
+                        }))
+                        .child(content),
+                ),
         )
-        .child(content)
 }
 
 /// A row of a page: no card, a hairline under it. The caller pads it and says what it holds.
