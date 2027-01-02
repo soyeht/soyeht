@@ -293,50 +293,67 @@ impl Host {
         }
         let site = access.site.as_deref();
         check_site(page.as_ref(), site)?;
-        let pane = params.pane_id.as_str();
-        let outcome = match params.command {
-            WebCommandKind::Navigate => {
-                page.navigate(&target(&params.args)?)?;
-                return Ok(Outcome::ok(pane, json!({"accepted": true})));
+        if params.command == WebCommandKind::Navigate {
+            page.navigate(&target(&params.args)?)?;
+            return Ok(Outcome::ok(&params.pane_id, json!({"accepted": true})));
+        }
+        let generation = page.generation();
+        let outcome = act(page, params, access, deadline).map_err(|error| match error {
+            // The web view drops what it was doing when the page begins to leave.
+            HostError::Internal(_) if page.generation() != generation => {
+                HostError::Stale("The page navigated during the command.")
             }
-            WebCommandKind::Snapshot => snapshot::take(page.as_ref(), pane, &params.args)?,
-            WebCommandKind::Read => read::read(
-                page.as_ref(),
-                pane,
-                &params.args,
-                remaining_ms(deadline),
-                access.is_agents(),
-            )?,
-            WebCommandKind::Screenshot if flag(&params.args, "fullPage") => read::full_page(
-                page.as_ref(),
-                pane,
-                remaining_ms(deadline),
-                access.is_agents(),
-            )?,
-            WebCommandKind::Screenshot => {
-                let (reference, bytes) = picture::screenshot(&page.picture()?)?;
-                let mut outcome = Outcome::ok(pane, json!({"image": reference}));
-                outcome.attachment = Some((reference, bytes));
-                outcome
-            }
-            WebCommandKind::Scroll => {
-                script::run(page.as_ref(), &script::scroll(&params.args))?;
-                Outcome::ok(pane, json!({"completed": true}))
-            }
-            WebCommandKind::Wait => {
-                let wait = script::Wait::from_args(&params.args);
-                let matched = wait_for(page.as_ref(), &wait, deadline, access)?;
-                Outcome::ok(pane, json!({"matched": matched}))
-            }
-            _ => {
-                return Err(HostError::Internal(
-                    "The web command is not implemented in this client yet.",
-                ));
-            }
-        };
+            error => error,
+        })?;
         check_site(page.as_ref(), site)?;
         Ok(outcome)
     }
+}
+
+/// Runs a command that reads the page or moves it, without leaving it.
+fn act(
+    page: &Arc<dyn Page>,
+    params: &WebCommandParams,
+    access: &Access,
+    deadline: Instant,
+) -> Result<Outcome, HostError> {
+    let pane = params.pane_id.as_str();
+    Ok(match params.command {
+        WebCommandKind::Snapshot => snapshot::take(page.as_ref(), pane, &params.args)?,
+        WebCommandKind::Read => read::read(
+            page.as_ref(),
+            pane,
+            &params.args,
+            remaining_ms(deadline),
+            access.is_agents(),
+        )?,
+        WebCommandKind::Screenshot if flag(&params.args, "fullPage") => read::full_page(
+            page.as_ref(),
+            pane,
+            remaining_ms(deadline),
+            access.is_agents(),
+        )?,
+        WebCommandKind::Screenshot => {
+            let (reference, bytes) = picture::screenshot(&page.picture()?)?;
+            let mut outcome = Outcome::ok(pane, json!({"image": reference}));
+            outcome.attachment = Some((reference, bytes));
+            outcome
+        }
+        WebCommandKind::Scroll => {
+            script::run(page.as_ref(), &script::scroll(&params.args))?;
+            Outcome::ok(pane, json!({"completed": true}))
+        }
+        WebCommandKind::Wait => {
+            let wait = script::Wait::from_args(&params.args);
+            let matched = wait_for(page.as_ref(), &wait, deadline, access)?;
+            Outcome::ok(pane, json!({"matched": matched}))
+        }
+        _ => {
+            return Err(HostError::Internal(
+                "The web command is not implemented in this client yet.",
+            ));
+        }
+    })
 }
 
 /// Whether the page is ready for a command aimed at `site`, still navigating to it, or elsewhere.

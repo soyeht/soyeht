@@ -191,7 +191,17 @@ fn context_ring_clears_after_harness_handover() {
         serde_json::from_value(message_json("h", "6", "handover", "other")).unwrap();
     view.merge(handover).unwrap();
     assert_eq!(view.context_fraction(), None);
-    view.merge(usage_message("u2", "7", "200", "1000")).unwrap();
+    // The mark of the change leaves with the old messages, and the report before it does too.
+    for seq in 7..400 {
+        let id = format!("m{seq}");
+        view.merge(message(&id, &seq.to_string(), "said")).unwrap();
+    }
+    view.set_shown(true);
+    view.set_shown(false);
+    assert!(view.messages.iter().all(|held| held.local_id != "h"));
+    assert_eq!(view.context_fraction(), None);
+    view.merge(usage_message("u2", "400", "200", "1000"))
+        .unwrap();
     assert_eq!(view.context_fraction(), Some(0.2));
 }
 

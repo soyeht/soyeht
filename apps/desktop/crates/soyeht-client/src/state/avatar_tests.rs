@@ -571,6 +571,9 @@ fn adopt_keeps_bindings_and_library_changes_recorded_while_avatar_list_is_in_fli
         params: json!({"eventId": "6", "at": "2026-12-05T10:00:00Z", "avatarId": "a2",
             "removed": true}),
     });
+    // The answer of a rename of a2, sent before it was removed, does not bring it back.
+    state.apply(Event::Avatar(AvatarEvent::Renamed(avatar("a2", "Bo Two"))));
+    assert!(state.avatars.avatar("a2").is_none());
     // The earlier avatar.list arrives without w2 or a3, with old a1, and still listing a2.
     state.apply(Event::Avatars(
         serde_json::from_value(json!({

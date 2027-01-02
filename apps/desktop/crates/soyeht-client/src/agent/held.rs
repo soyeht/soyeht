@@ -310,10 +310,17 @@ impl AgentView {
         if start == 0 {
             return;
         }
+        // A report from before a change of agent is of the agent that left.
         let newest_usage = self
             .messages
             .iter()
-            .rposition(|message| message.kind == TranscriptKind::Usage);
+            .rposition(|message| {
+                matches!(
+                    message.kind,
+                    TranscriptKind::Usage | TranscriptKind::Handover
+                )
+            })
+            .filter(|&index| self.messages[index].kind == TranscriptKind::Usage);
         let turn_start = self
             .messages
             .iter()

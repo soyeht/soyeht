@@ -157,6 +157,14 @@ impl Avatars {
         self.put(avatar);
     }
 
+    /// The answer of a rename. An avatar removed while the answer was on its way stays removed.
+    pub fn record_renamed(&mut self, avatar: Avatar) {
+        let id = &avatar.avatar_id;
+        if self.avatar(id).is_some() || !self.newer_avatars.contains(id) {
+            self.record_avatar(avatar);
+        }
+    }
+
     fn put(&mut self, avatar: Avatar) {
         match self
             .avatars

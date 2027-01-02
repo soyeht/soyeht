@@ -404,6 +404,13 @@ fn a_snapshot_aborts_as_stale_when_the_page_navigates_mid_capture() {
         let outcome = snapshot_of(&page, json!({"screenshot": on_picture}));
         assert_eq!(error_kind(&outcome), ErrorKind::StaleReference);
     }
+    // The page that leaves gives the script no answer at all.
+    let page = FakePage::changed(|page| {
+        page.bump_on_script = true;
+        page.answers.clear();
+    });
+    let outcome = snapshot_of(&page, json!({}));
+    assert_eq!(error_kind(&outcome), ErrorKind::StaleReference);
 }
 
 #[test]

@@ -246,7 +246,7 @@ impl State {
                 let belongs = self.avatar_sheet.as_ref().is_some_and(|sheet| {
                     sheet.saving == Saving::Renaming && sheet.draft.avatar_id == avatar.avatar_id
                 });
-                self.avatars.record_avatar(avatar);
+                self.avatars.record_renamed(avatar);
                 if belongs {
                     self.avatar_sheet = None;
                 }
