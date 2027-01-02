@@ -219,17 +219,15 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
                 .child(micro(palette, reset)),
         )
         .children(body)
-        .child(
-            micro(
-                palette,
-                format!(
-                    "Source: {} \u{b7} {}",
-                    usage::source_name(&reading.source),
-                    usage::age_text(reading, now, local_offset_sec)
-                ),
-            )
-            .truncate(),
-        )
+        // A sentence with a login's name in it: it wraps, as the Mac's, and is never cut.
+        .child(micro(
+            palette,
+            format!(
+                "Source: {} \u{b7} {}",
+                usage::source_name(&reading.source),
+                usage::age_text(reading, now, local_offset_sec)
+            ),
+        ))
 }
 
 fn local_offset_sec(epoch_sec: i64) -> i32 {
