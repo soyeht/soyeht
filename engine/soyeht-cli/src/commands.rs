@@ -24,7 +24,7 @@ pane queue ID [--cursor CURSOR] | pane queue-resume ID | pane queue-remove ID PR
 harness list [--cursor CURSOR] | model list HARNESS [--pane ID] [--cursor CURSOR]\n\
 device list | device revoke ID [--close-panes]\n\
 service install [--component engine|ptyd] [--programs DIR] | service uninstall|start|stop [--component engine|ptyd] | service status [--component engine|ptyd] [--programs DIR]\n\
-uninstall [--delete-data [--yes]] [--remove-app] [--detach --after PID] | diagnostics [--lines COUNT] | connect [--start]\n\
+uninstall [--delete-data [--delete-projects] [--yes]] [--remove-app] [--detach --after PID] | diagnostics [--lines COUNT] | connect [--start]\n\
 crash-reports status | crash-reports acknowledge [NAME...] | crash-reports import FILE\n\
 service render --system macos|linux|windows --name NAME [--description TEXT] [--log PATH] [--after NAME] [--user ID] [--env KEY=VALUE]... -- PROGRAM [ARGUMENT]...\n\
 task create WORKSPACE TITLE --must-not-change TEXT [OPTIONS]\n\
@@ -40,7 +40,7 @@ message TARGET TEXT [--reply-to MESSAGE_ID] | message m:ID TEXT | message status
 file open WORKSPACE PATH [OPTIONS] | file read FILE [OPTIONS] | file write FILE REVISION START_LINE START_COLUMN END_LINE END_COLUMN TEXT\n\
 file history FILE [OPTIONS] | file revert FILE VERSION REVISION | file search WORKSPACE QUERY [OPTIONS]\n\
 file symbols FILE REVISION | file diff FILE REVISION | usage list | usage refresh [PROVIDER]\n\
-avatar providers | avatar frames | avatar key set PROVIDER | avatar key clear PROVIDER\n\
+avatar providers | avatar frames | avatar key set PROVIDER [--endpoint URL] | avatar key clear PROVIDER [--endpoint URL]\n\
 avatar frame --provider ID --frame FRAME --source PNG --out PNG [--endpoint URL] [--model NAME] [--seed N] [--extra TEXT] [--timeout SECONDS]\n\
 avatar check --frame FRAME --source PNG --image PNG [--region X,Y,WIDTH,HEIGHT]\n\
 avatar models status | avatar models install [--progress-file FILE]\n\

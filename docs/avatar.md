@@ -14,7 +14,7 @@ no screen yet.
 
 | | Mac, iPhone and iPad | Windows and Linux |
 | --- | --- | --- |
-| The avatar screen: add a picture, give a workspace an avatar, choose its agent, hearing, voice and persona, test the voice | Yes | Yes (the sliders button of the avatar pane, or "Avatar of This Workspace" in the "Open a pane" menu of the top bar) |
+| The avatar screen: add a picture, give a workspace an avatar, choose its agent, hearing, voice and persona, test the voice | Yes | Yes (the sliders button of the avatar pane, or "Avatar of This Workspace…" in the "+" menu of the top bar) |
 | The avatar pane of a workspace that has an avatar: stage, microphone and read-aloud buttons, then the agent's conversation | Yes | Yes |
 | Talking to the avatar (the voice conversation) | Yes | Yes (half duplex) |
 | Reading replies aloud | Yes | Yes |
@@ -42,8 +42,8 @@ The avatar screen is offered only when the engine you are connected to supports 
   same sheet.
 - **On the iPhone and iPad:** open the workspace's menu in the sidebar and choose "Avatar…". An avatar
   pane has the same settings button next to its microphone and speaker buttons.
-- **On Windows and Linux:** open the workspace and choose "Avatar of This Workspace…" in the View menu, or
-  press the settings button (the sliders) of an avatar pane. The hearing and the voice it lists are the
+- **On Windows and Linux:** open the workspace and choose "Avatar of This Workspace…" in the "+" menu of
+  the top bar, or press the settings button (the sliders) of an avatar pane. The hearing and the voice it lists are the
   ones installed under Preferences, Voice; the sheet has the same sections, without the models and the
   cloud providers (they are in Preferences). Its hearing languages are named in their own words.
 
