@@ -116,5 +116,6 @@ case ":$PATH:" in
     fi
     ;;
 esac
-echo "Done. From the computer you work on, add this machine in Soyeht (docs/server.md)."
+echo "Done. From the computer you work on, add this machine in Soyeht:"
+echo "https://github.com/soyeht/soyeht/blob/main/docs/server.md"
 echo "To remove Soyeht from this machine later: $programs/uninstall.sh"
