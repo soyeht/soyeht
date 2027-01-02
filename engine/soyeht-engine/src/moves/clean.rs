@@ -45,14 +45,6 @@ pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
     }
     // A clone that was not adopted names a folder of its own and no project: nothing of a worktree.
     row.workspace_id.as_ref()?;
-    // A branch of any other name may be checked out in a worktree of the person or of another
-    // move: with no worktree recorded, only the move's own branch says which one is its.
-    if row.worktree.is_none() {
-        let own = format!("/{}", row.move_id);
-        row.branch
-            .as_ref()
-            .filter(|branch| branch.starts_with("soyeht/move/") && branch.ends_with(&own))?;
-    }
     Some(Worktree {
         repository: PathBuf::from(row.repository.as_deref()?),
         root: row.worktree.as_deref().map(PathBuf::from),
@@ -389,17 +381,13 @@ mod tests {
     }
 
     #[test]
-    fn a_move_that_still_needs_its_worktree_keeps_it_and_another_branch_is_not_its_own() {
+    fn a_move_that_still_needs_its_worktree_keeps_it() {
         let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
         let (conn, _events) = crate::test_panes::handshaken_connection(&mut core);
         let mut row = super::super::receive::test_row("move-clean-state");
         row.workspace_id = Some("workspace".into());
         row.repository = Some(directory.to_string_lossy().into_owned());
-        for persons in ["feature", "feature/move-clean-state"] {
-            row.branch = Some(persons.into());
-            assert!(of(&row).is_none(), "anyone may have checked it out");
-        }
-        row.branch = Some("soyeht/move/feature/move-clean-state".into());
+        row.branch = Some("feature".into());
         assert!(
             of(&row).is_some(),
             "the engine stopped before it recorded it"
