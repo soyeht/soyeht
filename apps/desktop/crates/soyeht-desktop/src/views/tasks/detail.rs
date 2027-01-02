@@ -487,6 +487,9 @@ fn attempts_group(attempts: &[Attempt], palette: &Palette) -> Div {
         "Attempts",
         column()
             .gap(px(space::X8))
+            .when(attempts.is_empty(), |lines| {
+                lines.child(text_block("No attempts yet.", palette.secondary))
+            })
             .children(attempts.iter().map(|attempt| {
                 column()
                     .gap(px(space::X3))
