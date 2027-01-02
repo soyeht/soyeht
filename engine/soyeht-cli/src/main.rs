@@ -76,7 +76,7 @@ fn run(hook: &mut bool) -> Result<Output> {
                     args.next().ok_or(Error::MissingDataDirectory)?,
                 ))
             }
-            "--help" | "-h" => return Ok(Output::Json(json!({"usage":USAGE}))),
+            "--help" | "-h" => return Ok(Output::Text(USAGE.into())),
             "--version" => return Ok(version()),
             "--bound" => bound = true,
             _ => return Err(Error::InvalidArguments(USAGE.into())),
@@ -91,7 +91,7 @@ fn run(hook: &mut bool) -> Result<Output> {
         None => return Err(Error::InvalidArguments(USAGE.into())),
         Some("help") => {
             return match args.len() {
-                1 => Ok(Output::Json(json!({"usage":USAGE}))),
+                1 => Ok(Output::Text(USAGE.into())),
                 _ => Err(Error::InvalidArguments(USAGE.into())),
             };
         }

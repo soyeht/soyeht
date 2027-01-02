@@ -390,8 +390,10 @@ fn help_and_unknown_or_missing_commands_answer_with_usage_before_connecting() {
     for args in [&["--help"][..], &["-h"], &["help"]] {
         let output = run(args);
         assert!(output.status.success(), "{args:?}");
-        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert!(body["usage"].as_str().is_some_and(|u| u.contains("soyeht")));
+        // A person reads it: lines, and not one JSON string.
+        let usage = String::from_utf8(output.stdout).unwrap();
+        assert!(usage.starts_with("soyeht ["), "{usage}");
+        assert!(usage.lines().count() > 10);
         assert!(output.stderr.is_empty());
     }
     for args in [&[][..], &["bogus"], &["help", "extra"]] {
