@@ -169,8 +169,18 @@ fn answer<P: EnginePort>(
         if id.as_ref().is_some_and(|id| !lock(waiting).contains(id)) {
             continue;
         }
-        let response = dispatch(&mut service, &mut initialized, instructions, request);
-        if id.is_some_and(|id| !stop_waiting(waiting, &id)) {
+        let mut delivered = None;
+        let mut still_waiting = || {
+            *delivered.get_or_insert_with(|| id.as_ref().is_none_or(|id| stop_waiting(waiting, id)))
+        };
+        let response = dispatch(
+            &mut service,
+            &mut initialized,
+            instructions,
+            request,
+            &mut still_waiting,
+        );
+        if !still_waiting() {
             continue;
         }
         if let Some(response) = response {
@@ -213,6 +223,7 @@ fn dispatch<P: EnginePort>(
     initialized: &mut bool,
     instructions: &str,
     request: Value,
+    still_waiting: &mut dyn FnMut() -> bool,
 ) -> Option<Result<Value>> {
     if !request.is_object() {
         return Some(Ok(failure(Value::Null, -32600, "Invalid request")));
@@ -249,7 +260,7 @@ fn dispatch<P: EnginePort>(
                 .ok_or_else(|| {
                     Error::InvalidArguments("a tool call needs the name of a tool".into())
                 })
-                .and_then(|name| service.call(name, arguments))
+                .and_then(|name| service.call_while(name, arguments, still_waiting))
         }
         _ => return Some(Ok(failure(id, -32601, "Method not found"))),
     };
@@ -489,17 +500,26 @@ mod tests {
         role: Role,
         started: Option<mpsc::Sender<()>>,
         pinged: Receiver<()>,
+        keys: std::sync::Arc<Mutex<Vec<String>>>,
     }
     impl EnginePort for HeldEngine {
         fn role(&self) -> &Role {
             &self.role
         }
-        fn request(&mut self, method: &str, _params: Value) -> Result<Value> {
+        fn request(&mut self, method: &str, params: Value) -> Result<Value> {
             if let Some(started) = self.started.take() {
                 started.send(()).unwrap();
             }
             assert!(self.pinged.recv().is_err());
-            Ok(json!({ "method": method }))
+            if let Some(key) = params["idempotencyKey"].as_str() {
+                lock(&self.keys).push(key.to_owned());
+            }
+            Ok(json!({
+                "method": method,
+                "empty": false,
+                "willRestartSession": false,
+                "task": {"taskId": "WS-1", "currentAttempt": 1}
+            }))
         }
     }
 
@@ -554,6 +574,7 @@ mod tests {
         ]);
         let rest = lines(&[
             call(3),
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"task_show"}}),
             call(4),
             cancel(2),
             cancel(3),
@@ -563,10 +584,12 @@ mod tests {
         ]);
         let (held, pinged) = mpsc::channel();
         let (reached, started) = mpsc::channel();
+        let keys = std::sync::Arc::new(Mutex::new(Vec::new()));
         let engine = HeldEngine {
             role: Role::Agent,
             started: Some(reached),
             pinged,
+            keys: std::sync::Arc::clone(&keys),
         };
         let context = TaskContext {
             workspace_id: "w".into(),
@@ -591,10 +614,12 @@ mod tests {
             PANE_TOOLS,
         )
         .unwrap();
-        let ids: Vec<_> = replies(written)
-            .into_iter()
-            .map(|reply| reply["id"].clone())
-            .collect();
-        assert_eq!(ids, [json!(1), json!(9), json!(4), Value::Null]);
+        let got = replies(written);
+        let ids: Vec<_> = got.iter().map(|reply| reply["id"].clone()).collect();
+        assert_eq!(ids, [json!(1), json!(9), json!(5), json!(4), Value::Null]);
+        assert_eq!(got[2]["result"]["isError"], true);
+        let keys = lock(&keys);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
     }
 }

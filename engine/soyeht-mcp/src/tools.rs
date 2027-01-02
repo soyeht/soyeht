@@ -372,6 +372,7 @@ impl Service<Detached> {
         Self {
             engine: Detached(Role::Agent),
             scope: Scope::Outside,
+            next_task_key: new_key(),
         }
     }
 }
@@ -405,6 +406,13 @@ impl Scope {
 pub struct Service<P> {
     engine: P,
     scope: Scope,
+    /// The key of every `task_next` until the engine answers one: a call that had no answer may have
+    /// claimed a task, and only the same key tells which.
+    next_task_key: String,
+}
+
+fn new_key() -> String {
+    Uuid::new_v4().to_string()
 }
 
 impl<P: EnginePort> Service<P> {
@@ -412,6 +420,7 @@ impl<P: EnginePort> Service<P> {
         Self {
             engine,
             scope: Scope::Pane(context),
+            next_task_key: new_key(),
         }
     }
 
@@ -421,6 +430,7 @@ impl<P: EnginePort> Service<P> {
         Self {
             engine,
             scope: Scope::Terminal,
+            next_task_key: new_key(),
         }
     }
 
@@ -440,6 +450,17 @@ impl<P: EnginePort> Service<P> {
     }
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        self.call_while(name, arguments, &mut || true)
+    }
+
+    /// [`Self::call`] of an agent that may have cancelled: work it is not told of is asked for with
+    /// the same key again.
+    pub(crate) fn call_while(
+        &mut self,
+        name: &str,
+        arguments: Value,
+        still_waiting: &mut dyn FnMut() -> bool,
+    ) -> Result<Value> {
         let tool = TOOLS
             .iter()
             .find(|tool| tool.name == name)
@@ -448,7 +469,14 @@ impl<P: EnginePort> Service<P> {
             return Err(Error::ToolForbidden(tool.name));
         }
         let params = self.parameters(tool, arguments)?;
-        let response = self.engine.request_with_attachment(tool.method, params)?;
+        let response = self.engine.request_with_attachment(tool.method, params);
+        if tool.method == method::TASK_NEXT && !still_waiting() {
+            return Ok(Value::Null);
+        }
+        if tool.method == method::TASK_NEXT && matches!(response, Ok(_) | Err(Error::Remote(_))) {
+            self.next_task_key = new_key();
+        }
+        let response = response?;
         self.sync_task_context(tool.method, &response.value);
         let text = serde_json::to_string(&response.value)?;
         let mut content = vec![json!({"type":"text","text":text})];
@@ -463,10 +491,15 @@ impl<P: EnginePort> Service<P> {
                 // A harness drops its connection on a message longer than its protocol allows,
                 // and carries the image in it as base64 and may carry it twice: a picture over
                 // the limit (a host that does not keep to it) is left out, and the agent is told.
-                content.push(json!({
-                    "type":"text",
-                    "text":"The page picture is larger than a tool result can carry and was left out; the text and links hold the page."
-                }));
+                let note = if tool.method == method::WEB_SCREENSHOT {
+                    "The page picture is larger than a tool result can carry and was left out; \
+                     use web_snapshot or web_read for the page, or web_screenshot with \
+                     fullPage: false."
+                } else {
+                    "The page picture is larger than a tool result can carry and was left out; \
+                     the text and links hold the page."
+                };
+                content.push(json!({"type":"text","text":note}));
             }
         }
         Ok(json!({
@@ -558,7 +591,11 @@ impl<P: EnginePort> Service<P> {
             );
         }
         if mutating(tool.method) {
-            params.insert("idempotencyKey".into(), json!(Uuid::new_v4().to_string()));
+            let key = match tool.method {
+                method::TASK_NEXT => self.next_task_key.clone(),
+                _ => new_key(),
+            };
+            params.insert("idempotencyKey".into(), json!(key));
         }
         if tool.name == "loop_set" || tool.name == "task_next" {
             params.insert("paneId".into(), json!(self.context(tool.name)?.pane_id));

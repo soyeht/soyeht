@@ -162,7 +162,12 @@ impl Client {
             if left.is_zero() {
                 return Err(Error::TimedOut);
             }
-            self.socket.set_read_timeout(Some(left))?;
+            match self.socket.set_read_timeout(Some(left)) {
+                // macOS refuses it on a connection the engine has closed. What the engine sent
+                // before that can still be read, and no read waits then.
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+                result => result?,
+            }
             let response: Value = match Frame::read_from(&mut self.socket)
                 .map_err(timeout_or_protocol)?
                 .ok_or(Error::UnexpectedFrame)?
@@ -241,9 +246,9 @@ impl EnginePort for Client {
             }
             result => result,
         };
-        // The deadline can pass in the middle of a frame, and what follows on that connection
+        // Any other error can leave part of an answer unread, and what follows on that connection
         // would be read as the start of another.
-        self.lost = matches!(result, Err(Error::TimedOut));
+        self.lost = !matches!(result, Ok(_) | Err(Error::Remote(_)));
         result
     }
 
@@ -406,6 +411,27 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_answer_is_not_read_as_the_start_of_the_next() {
+        let (directory, socket, listener) = bind_temp_socket("mcp-desync");
+        let server = thread::spawn(move || {
+            let mut broken = accept_client(&listener);
+            let request: Value = read_json(&mut broken).unwrap().unwrap();
+            let never_sent = "00112233-4455-4677-8899-aabbccddeeff";
+            answer_image(&mut broken, &request["id"], never_sent);
+            answer_a_list_on_a_new_connection(&listener);
+            drop(broken);
+        });
+        let mut client = Client::connect(&socket, "secret").unwrap();
+        let error = client
+            .request_with_attachment(method::WEB_SCREENSHOT, json!({"paneId":"web"}))
+            .err()
+            .unwrap();
+        assert!(matches!(error, Error::Protocol(_)), "{error}");
+        assert!(client.lost);
+        ask_for_a_list(client, server, &directory);
+    }
+
+    #[test]
     fn request_reconnects_after_engine_restart_and_reuses_idempotency_key() {
         let (directory, socket, listener) = bind_temp_socket("mcp-restart");
         let server = thread::spawn(move || {
@@ -519,10 +545,7 @@ mod tests {
         let server = thread::spawn(move || {
             let mut stream = accept_client(&listener);
             let _request: Value = read_json(&mut stream).unwrap().unwrap();
-            let mut second = accept_client(&listener);
-            let next: Value = read_json(&mut second).unwrap().unwrap();
-            assert_eq!(next["method"], method::TASK_LIST);
-            answer(&mut second, &next["id"], &json!({"tasks":[]}));
+            answer_a_list_on_a_new_connection(&listener);
         });
         let mut client = Client::connect(&socket, "secret").unwrap();
         let error = client.request(method::TASK_NEXT, json!({})).unwrap_err();
@@ -532,9 +555,7 @@ mod tests {
             text.contains("took too long") && text.contains("may still have an effect"),
             "{text}"
         );
-        let next = client.request(method::TASK_LIST, json!({})).unwrap();
-        assert_eq!(next, json!({"tasks":[]}));
-        finish(server, &directory);
+        ask_for_a_list(client, server, &directory);
     }
 
     #[test]
@@ -569,6 +590,19 @@ mod tests {
         let socket = directory.join(ENGINE_SOCKET);
         let listener = Listener::bind(&socket).unwrap();
         (directory, socket, listener)
+    }
+
+    fn answer_a_list_on_a_new_connection(listener: &Listener) {
+        let mut second = accept_client(listener);
+        let next: Value = read_json(&mut second).unwrap().unwrap();
+        assert_eq!(next["method"], method::TASK_LIST);
+        answer(&mut second, &next["id"], &json!({"tasks":[]}));
+    }
+
+    fn ask_for_a_list(mut client: Client, server: thread::JoinHandle<()>, directory: &Path) {
+        let next = client.request(method::TASK_LIST, json!({})).unwrap();
+        assert_eq!(next, json!({"tasks":[]}));
+        finish(server, directory);
     }
 
     fn finish(server: thread::JoinHandle<()>, directory: &Path) {
