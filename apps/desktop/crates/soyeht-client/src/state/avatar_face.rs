@@ -14,6 +14,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_platform::secret::Secret;
 use soyeht_protocol::{AvatarImageProvider, AvatarModelsProgressEvent, AvatarModelsStatus};
+use std::collections::HashSet;
 
 fn send(command: AvatarCommand) -> Effect {
     Effect::Send(Command::Avatar(command))
@@ -26,10 +27,24 @@ pub(crate) struct FaceReplica {
     providers: Vec<AvatarImageProvider>,
     models: Option<AvatarModelsStatus>,
     step: Option<BuildStep>,
+    /// The engine said nothing newer of the providers, or of the models, since they were asked
+    /// for: the answer may take their place.
+    asked: Asked,
+    /// The install was asked for, and the engine told nothing of the models since.
+    installing: bool,
+    /// The avatars whose face was asked for, and of which the engine told nothing since.
+    making: HashSet<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Asked {
+    providers: bool,
+    models: bool,
 }
 
 impl FaceReplica {
     fn record(&mut self, provider: AvatarImageProvider) {
+        self.asked.providers = false;
         match self
             .providers
             .iter_mut()
@@ -38,6 +53,11 @@ impl FaceReplica {
             Some(known) => *known = provider,
             None => self.providers.push(provider),
         }
+    }
+
+    /// What the engine told of `avatar_id` is newer than the answer that its face is being made.
+    pub(super) fn heard_of(&mut self, avatar_id: &str) {
+        self.making.remove(avatar_id);
     }
 
     fn adopt(&mut self, status: AvatarModelsStatus) {
@@ -52,6 +72,9 @@ impl FaceReplica {
             models.installing = false;
         }
         self.step = None;
+        self.asked = Asked::default();
+        self.installing = false;
+        self.making.clear();
     }
 }
 
@@ -189,6 +212,14 @@ impl State {
         }
     }
 
+    pub(super) fn load_face(&mut self) -> Effect {
+        self.avatar_face.asked = Asked {
+            providers: true,
+            models: true,
+        };
+        send(AvatarCommand::LoadFace)
+    }
+
     /// The person pressed the button the section offers.
     pub fn avatar_face_perform(&mut self) -> Vec<Effect> {
         let Some(state) = self.avatar_face_state().filter(|state| state.enabled) else {
@@ -213,6 +244,12 @@ impl State {
         };
         if !self.begin() {
             return Vec::new();
+        }
+        match &command {
+            AvatarCommand::MakeFace { avatar_id, .. } => {
+                self.avatar_face.making.insert(avatar_id.clone());
+            }
+            _ => self.avatar_face.installing = true,
         }
         vec![send(command)]
     }
@@ -257,6 +294,8 @@ impl State {
         params: Value,
     ) -> serde_json::Result<Vec<Effect>> {
         self.avatar_face.adopt(serde_json::from_value(params)?);
+        self.avatar_face.installing = false;
+        self.avatar_face.asked.models = false;
         Ok(Vec::new())
     }
 
@@ -290,8 +329,12 @@ impl State {
         };
         match event {
             Event::FaceRead { providers, models } => {
-                self.avatar_face.providers = providers;
-                self.avatar_face.adopt(models);
+                if self.avatar_face.asked.providers {
+                    self.avatar_face.providers = providers;
+                }
+                if self.avatar_face.asked.models {
+                    self.avatar_face.adopt(models);
+                }
                 // The provider the person picked may have left the catalogue: what was typed for
                 // it is not for the one that takes its place.
                 let picked = self
@@ -310,7 +353,10 @@ impl State {
                 }
             }
             Event::ModelsInstalling(status) => {
-                self.avatar_face.adopt(status);
+                if std::mem::take(&mut self.avatar_face.installing) {
+                    self.avatar_face.adopt(status);
+                    self.avatar_face.asked.models = false;
+                }
                 idle(self);
             }
             Event::KeyChanged(provider) => {
@@ -318,7 +364,9 @@ impl State {
                 idle(self);
             }
             Event::FaceStarted(avatar) => {
-                self.avatars.record_avatar(avatar);
+                if self.avatar_face.making.remove(&avatar.avatar_id) {
+                    self.avatars.record_avatar(avatar);
+                }
                 idle(self);
             }
             other => return Some(other),
@@ -332,11 +380,9 @@ impl State {
         if !matches!(step, Step::Face | Step::Models | Step::Key | Step::Make) {
             return false;
         }
-        if let Some(sheet) = self.avatar_sheet.as_mut() {
+        if let Some(sheet) = self.avatar_sheet.as_mut().filter(|_| step != Step::Face) {
             sheet.face.busy = false;
-            if step != Step::Face {
-                sheet.face.failure = Some(refusal.message.clone());
-            }
+            sheet.face.failure = Some(refusal.message.clone());
         }
         true
     }

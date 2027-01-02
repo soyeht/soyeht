@@ -85,20 +85,22 @@ fn is_needed(message: &TranscriptMessage, newest_usage: bool, in_latest_turn: bo
 /// page reaches the newest message held, so a reload of the newest page does not move it past
 /// messages the replica does not hold. A page that does not reach it (a long disconnect missed more
 /// than a page) takes the page's cursor: the messages between are fetched as earlier ones.
-fn older(held: Option<&str>, page: Option<String>, newest_held: Option<u64>) -> Option<String> {
+fn older(
+    held: Option<&str>,
+    page: Option<String>,
+    oldest_held: Option<u64>,
+    newest_held: Option<u64>,
+) -> Option<String> {
     let page = page?;
-    let seqs = (
-        held.and_then(|held| held.parse::<u64>().ok()),
-        page.parse::<u64>(),
-    );
-    match (seqs, newest_held) {
-        ((Some(held_seq), Ok(page_seq)), Some(newest)) if page_seq <= newest + 1 => {
-            if held_seq <= page_seq {
-                held.map(str::to_owned)
-            } else {
-                Some(page)
-            }
-        }
+    let Ok(page_seq) = page.parse::<u64>() else {
+        return Some(page);
+    };
+    if !newest_held.is_some_and(|newest| page_seq <= newest + 1) {
+        return Some(page);
+    }
+    match held {
+        Some(held) if held.parse::<u64>().is_ok_and(|s| s <= page_seq) => Some(held.to_owned()),
+        None if oldest_held.is_some_and(|oldest| oldest < page_seq) => None,
         _ => Some(page),
     }
 }
@@ -270,8 +272,12 @@ impl AgentView {
         if current && std::mem::take(&mut self.replacing) {
             self.drop_held();
         }
+        let oldest_held = self
+            .messages
+            .first()
+            .and_then(|first| first.seq.parse().ok());
         let newest_held = self.messages.last().and_then(|last| last.seq.parse().ok());
-        self.cards.older = older(self.cards.older.as_deref(), next, newest_held);
+        self.cards.older = older(self.cards.older.as_deref(), next, oldest_held, newest_held);
         self.merge_page(page)?;
         // Only a page asked for at the epoch the pane has now covers it: one asked for before the
         // pane was read again (a session replayed) holds what that read replaced.
@@ -304,10 +310,17 @@ impl AgentView {
         if start == 0 {
             return;
         }
+        // A report from before a change of agent is of the agent that left.
         let newest_usage = self
             .messages
             .iter()
-            .rposition(|message| message.kind == TranscriptKind::Usage);
+            .rposition(|message| {
+                matches!(
+                    message.kind,
+                    TranscriptKind::Usage | TranscriptKind::Handover
+                )
+            })
+            .filter(|&index| self.messages[index].kind == TranscriptKind::Usage);
         let turn_start = self
             .messages
             .iter()

@@ -167,16 +167,59 @@ fn a_turn_is_timed_from_the_moment_its_prompt_appears() {
     assert_eq!(elapsed_text(Duration::from_secs(3_780)), "1h 3m");
 }
 
+fn usage_message(id: &str, seq: &str, used: &str, size: &str) -> TranscriptMessage {
+    let mut item = message(id, seq, "");
+    item.kind = TranscriptKind::Usage;
+    item.usage = serde_json::from_value(json!({"totalTokens": used, "contextSize": size})).unwrap();
+    item
+}
+
 #[test]
 fn the_context_ring_follows_the_last_usage_report() {
     let mut view = AgentView::default();
     assert_eq!(view.context_fraction(), None);
-    let mut usage = message("u", "5", "");
-    usage.kind = TranscriptKind::Usage;
-    usage.usage =
-        serde_json::from_value(json!({"totalTokens": "250", "contextSize": "1000"})).unwrap();
-    view.merge(usage).unwrap();
+    view.merge(usage_message("u", "5", "250", "1000")).unwrap();
     assert_eq!(view.context_fraction(), Some(0.25));
+}
+
+#[test]
+fn context_ring_clears_after_harness_handover() {
+    let mut view = AgentView::default();
+    view.merge(usage_message("u1", "5", "850", "1000")).unwrap();
+    assert_eq!(view.context_fraction(), Some(0.85));
+    let handover: TranscriptMessage =
+        serde_json::from_value(message_json("h", "6", "handover", "other")).unwrap();
+    view.merge(handover).unwrap();
+    assert_eq!(view.context_fraction(), None);
+    // The mark of the change leaves with the old messages, and the report before it does too.
+    for seq in 7..400 {
+        let id = format!("m{seq}");
+        view.merge(message(&id, &seq.to_string(), "said")).unwrap();
+    }
+    view.set_shown(true);
+    view.set_shown(false);
+    assert!(view.messages.iter().all(|held| held.local_id != "h"));
+    assert_eq!(view.context_fraction(), None);
+    view.merge(usage_message("u2", "400", "200", "1000"))
+        .unwrap();
+    assert_eq!(view.context_fraction(), Some(0.2));
+}
+
+#[test]
+fn reloading_newest_page_after_reaching_start_keeps_no_earlier_cursor() {
+    let mut view = AgentView::default();
+    view.set_shown(true);
+    let newest = vec![message("m3", "3", "c"), message("m4", "4", "d")];
+    view.merge_transcript(newest, Some("3".into()), true, 0)
+        .unwrap();
+    assert_eq!(view.cards.older.as_deref(), Some("3"));
+    let oldest = vec![message("m1", "1", "a"), message("m2", "2", "b")];
+    view.merge_transcript(oldest, None, false, 0).unwrap();
+    assert_eq!(view.cards.older, None);
+    let after_turn = vec![message("m4", "4", "d"), message("m5", "5", "e")];
+    view.merge_transcript(after_turn, Some("4".into()), true, 0)
+        .unwrap();
+    assert_eq!(view.cards.older, None);
 }
 
 fn agent_pane(state: &str) -> Pane {

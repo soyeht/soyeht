@@ -61,6 +61,7 @@ pub struct Sheet {
     pub workspace_id: String,
     pub draft: Draft,
     pub(crate) saved: Draft,
+    pub(crate) saved_revision: String,
     pub intake: Intake,
     /// Why the last save or addition did not happen.
     pub failure: Option<String>,
@@ -90,6 +91,7 @@ impl Sheet {
         Self {
             workspace_id: workspace_id.to_owned(),
             saved: draft.clone(),
+            saved_revision: binding.map_or_else(|| "0".to_owned(), |b| b.revision.clone()),
             draft,
             intake: Intake::default(),
             failure: None,
@@ -105,6 +107,7 @@ impl Sheet {
         let remote = Draft::of_binding(binding);
         self.draft = self.draft.merged(&self.saved, &remote);
         self.saved = remote;
+        self.saved_revision.clone_from(&binding.revision);
         self.has_binding = true;
         if !self.has_changes() {
             self.failure = None;
@@ -156,6 +159,9 @@ impl Sheet {
     }
 
     pub fn set_name(&mut self, typed: &str, facts: &Facts) {
+        if self.is_saving() {
+            return;
+        }
         let own = self.selected(facts).map(|avatar| avatar.name.as_str());
         self.draft.edited_name = (Some(typed) != own).then(|| typed.to_owned());
     }
@@ -170,7 +176,7 @@ impl Sheet {
     /// Chooses `avatar`. An avatar that has a voice of its own brings it to a workspace that has no
     /// avatar yet, when this device can use that voice.
     pub fn select(&mut self, avatar: &Avatar, choices: &Choices) {
-        if avatar.avatar_id == self.draft.avatar_id {
+        if self.is_saving() || avatar.avatar_id == self.draft.avatar_id {
             return;
         }
         self.draft.avatar_id.clone_from(&avatar.avatar_id);
@@ -191,12 +197,17 @@ impl Sheet {
     }
 
     pub fn use_suggested_persona(&mut self) {
-        PERSONA_SUGGESTION.clone_into(&mut self.draft.persona);
+        if !self.is_saving() {
+            PERSONA_SUGGESTION.clone_into(&mut self.draft.persona);
+        }
     }
 
     /// Chooses the hearing provider when this device can use it; the language goes back to the
     /// provider's own detection.
     pub fn choose_hearing(&mut self, id: &str, choices: &Choices) {
+        if self.is_saving() {
+            return;
+        }
         let usable = choices
             .hearing_option(id)
             .is_some_and(|option| option.row.is_usable());
@@ -208,6 +219,9 @@ impl Sheet {
 
     /// Chooses the voice provider when this device can use it, and its first voice.
     pub fn choose_voice_provider(&mut self, id: &str, choices: &Choices) {
+        if self.is_saving() {
+            return;
+        }
         let Some(option) = choices
             .voice_option(id)
             .filter(|option| option.row.is_usable())

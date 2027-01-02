@@ -29,7 +29,7 @@ impl State {
         );
         let harness = sheet.draft.harness.clone();
         self.avatar_sheet = Some(sheet);
-        let mut effects = vec![send(AvatarCommand::LoadFace)];
+        let mut effects = vec![self.load_face()];
         if !self.harnesses_loaded {
             effects.push(Effect::LoadHarnesses);
         }
@@ -89,7 +89,7 @@ impl State {
         self.close_avatar_settings_if_missing();
         self.avatar_sheet
             .is_some()
-            .then(|| send(AvatarCommand::LoadFace))
+            .then(|| self.load_face())
             .into_iter()
             .collect()
     }
@@ -133,9 +133,13 @@ impl State {
 
     /// The person chose another agent: its models are asked for when this window has not read them.
     pub fn choose_avatar_harness(&mut self, id: &str) -> Vec<Effect> {
-        if let Some(sheet) = self.avatar_sheet.as_mut() {
-            sheet.draft.choose_harness(id);
+        let Some(sheet) = self.avatar_sheet.as_mut() else {
+            return Vec::new();
+        };
+        if sheet.is_saving() {
+            return Vec::new();
         }
+        sheet.draft.choose_harness(id);
         self.avatar_catalogue_effect(id).into_iter().collect()
     }
 
@@ -173,9 +177,9 @@ impl State {
     /// older copy cannot overwrite a newer one.
     fn assign_command(&self) -> Option<AvatarCommand> {
         let sheet = self.avatar_sheet.as_ref()?;
-        let held = self.avatars.binding_for(&sheet.workspace_id);
-        let revision = held.map_or("0", |binding| binding.revision.as_str());
-        Some(AvatarCommand::Assign(Box::new(sheet.assignment(revision))))
+        Some(AvatarCommand::Assign(Box::new(
+            sheet.assignment(&sheet.saved_revision),
+        )))
     }
 
     /// A picture is chosen from a file: it is read off the interface's thread and handed here.
@@ -195,7 +199,7 @@ impl State {
         let Some(sheet) = self.avatar_sheet.as_mut() else {
             return Vec::new();
         };
-        if sheet.intake.working || sheet.intake_blocker(library).is_some() {
+        if sheet.is_saving() || sheet.intake.working || sheet.intake_blocker(library).is_some() {
             return Vec::new();
         }
         let Some(picture) = sheet.intake.picture.as_ref() else {
@@ -226,11 +230,15 @@ impl State {
         match event {
             Event::Created(avatar) => {
                 self.avatars.record_avatar(avatar.clone());
-                if let Some(sheet) = self.avatar_sheet.as_mut() {
+                if let Some(sheet) = self.avatar_sheet.as_mut()
+                    && sheet.intake.working
+                {
                     sheet.intake = Intake::default();
-                    // The picture just added is the one the workspace gets, as on the Mac.
-                    sheet.draft.avatar_id.clone_from(&avatar.avatar_id);
-                    sheet.draft.edited_name = None;
+                    if !sheet.is_saving() {
+                        // The picture just added is the one the workspace gets, as on the Mac.
+                        sheet.draft.avatar_id.clone_from(&avatar.avatar_id);
+                        sheet.draft.edited_name = None;
+                    }
                 }
                 Vec::new()
             }
@@ -238,7 +246,7 @@ impl State {
                 let belongs = self.avatar_sheet.as_ref().is_some_and(|sheet| {
                     sheet.saving == Saving::Renaming && sheet.draft.avatar_id == avatar.avatar_id
                 });
-                self.avatars.record_avatar(avatar);
+                self.avatars.record_renamed(avatar);
                 if belongs {
                     self.avatar_sheet = None;
                 }
@@ -247,7 +255,7 @@ impl State {
             Event::Assigned(binding) => {
                 self.avatars.record_binding(binding.clone());
                 if !self.avatar_sheet.as_ref().is_some_and(|sheet| {
-                    sheet.workspace_id == binding.workspace_id && sheet.saving != Saving::Renaming
+                    sheet.workspace_id == binding.workspace_id && sheet.saving == Saving::Assigning
                 }) {
                     return Vec::new();
                 }
@@ -264,6 +272,7 @@ impl State {
                         let kept_name = sheet.draft.edited_name.clone();
                         let saved = crate::avatar_settings::Draft::of_binding(&binding);
                         sheet.saved = saved.clone();
+                        sheet.saved_revision.clone_from(&binding.revision);
                         sheet.draft = saved;
                         sheet.draft.edited_name = kept_name;
                         sheet.has_binding = true;
@@ -299,12 +308,12 @@ impl State {
         let Some(sheet) = self.avatar_sheet.as_mut() else {
             return Vec::new();
         };
-        sheet.saving = Saving::No;
         if step == Step::Create {
             sheet.intake.working = false;
             sheet.intake.failure = Some(refusal.message.clone());
             return Vec::new();
         }
+        sheet.saving = Saving::No;
         if step == Step::Rename {
             sheet.failure = Some(format!(
                 "The settings were saved, but the avatar could not be renamed: {}",
@@ -318,6 +327,7 @@ impl State {
             }
             sheet.stale_reload = true;
             sheet.failure = Some(STALE_VERSION.to_owned());
+            self.avatars.loading();
             return vec![Effect::LoadAvatars];
         }
         sheet.failure = Some(refusal.message.clone());

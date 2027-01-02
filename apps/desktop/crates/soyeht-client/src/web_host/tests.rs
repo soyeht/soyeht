@@ -7,7 +7,7 @@ use std::sync::{
 };
 
 /// A page that answers from a table and remembers what it was asked.
-struct FakePage {
+pub(super) struct FakePage {
     incognito: bool,
     cookies: Result<bool, HostError>,
     generation: AtomicU64,
@@ -55,7 +55,7 @@ impl FakePage {
     }
 
     /// A page that can be read, on a site without cookies, with something of it changed.
-    fn changed(change: impl FnOnce(&mut Self)) -> Arc<Self> {
+    pub(super) fn changed(change: impl FnOnce(&mut Self)) -> Arc<Self> {
         let readable = Self::with(vec![("maxNodes", READ.into())], false, false);
         let mut page = Arc::into_inner(readable).unwrap();
         change(&mut page);
@@ -131,7 +131,7 @@ impl Pages for Registry {
     }
 }
 
-fn command(kind: WebCommandKind, session: &str, args: Value) -> WebCommandParams {
+pub(super) fn command(kind: WebCommandKind, session: &str, args: Value) -> WebCommandParams {
     let mut args = args;
     args["_soyehtAccess"] = json!({"session": session, "evaluation": false});
     WebCommandParams {
@@ -150,7 +150,7 @@ fn background_command(kind: WebCommandKind, session: &str, args: Value) -> WebCo
     params
 }
 
-fn host(page: &Arc<FakePage>) -> Host {
+pub(super) fn host(page: &Arc<FakePage>) -> Host {
     Host::new(Arc::new(Registry(page.clone())))
 }
 
@@ -158,7 +158,7 @@ fn value(outcome: &Outcome) -> &Value {
     outcome.result.as_ref().unwrap().value.as_ref().unwrap()
 }
 
-fn error_kind(outcome: &Outcome) -> ErrorKind {
+pub(super) fn error_kind(outcome: &Outcome) -> ErrorKind {
     outcome.result.as_ref().unwrap_err().data.kind.clone()
 }
 
@@ -404,6 +404,13 @@ fn a_snapshot_aborts_as_stale_when_the_page_navigates_mid_capture() {
         let outcome = snapshot_of(&page, json!({"screenshot": on_picture}));
         assert_eq!(error_kind(&outcome), ErrorKind::StaleReference);
     }
+    // The page that leaves gives the script no answer at all.
+    let page = FakePage::changed(|page| {
+        page.bump_on_script = true;
+        page.answers.clear();
+    });
+    let outcome = snapshot_of(&page, json!({}));
+    assert_eq!(error_kind(&outcome), ErrorKind::StaleReference);
 }
 
 #[test]
@@ -542,6 +549,7 @@ fn a_command_for_a_pane_the_window_is_still_making_waits_for_its_page() {
             appears_at: 4,
         }),
         page_wait: Duration::from_secs(5),
+        turns: Turns::default(),
     };
     let args = json!({"url": "https://example.com/first"});
     let outcome = host.execute(&command(WebCommandKind::Navigate, "probe", args));
@@ -561,6 +569,7 @@ fn a_pane_that_never_gets_a_page_is_refused_when_the_wait_ends() {
             appears_at: u32::MAX,
         }),
         page_wait: Duration::from_millis(100),
+        turns: Turns::default(),
     };
     let args = json!({"url": "https://example.com/first"});
     let outcome = host.execute(&command(WebCommandKind::Navigate, "human", args));

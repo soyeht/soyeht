@@ -33,6 +33,10 @@ pub struct Avatars {
     /// The last step the engine reported for each avatar being built: it is forgotten when the avatar
     /// is not being built any more.
     steps: HashMap<String, BuildStep>,
+    /// What changed since the list was last asked for, by avatar and by workspace: the list may
+    /// have been read before it.
+    newer_avatars: HashSet<String>,
+    newer_bindings: HashSet<String>,
 }
 
 impl Avatars {
@@ -40,18 +44,36 @@ impl Avatars {
     /// `avatars` is asked for them, and one that does not has none to show.
     pub fn note_capabilities(&mut self, capabilities: &[serde_json::Value]) {
         self.offered = crate::snapshot::offers(capabilities, EngineCapability::Avatars);
+        self.loading();
+    }
+
+    /// The list is asked for: what changes from here on is newer than its answer.
+    pub(crate) fn loading(&mut self) {
+        self.newer_avatars.clear();
+        self.newer_bindings.clear();
     }
 
     pub fn offered(&self) -> bool {
         self.offered
     }
 
-    /// The engine's list replaces the library. A binding it lists replaces the one held only when
-    /// its revision is higher: the answer may have been read before an `avatar.changed` that has
-    /// already been applied.
+    /// The engine's list replaces the library, except what changed since it was asked for. A
+    /// binding it lists replaces the one held only when its revision is higher: the answer may
+    /// have been read before an `avatar.changed` that has already been applied.
     pub fn adopt(&mut self, list: AvatarListResult) {
         self.requested.clear();
-        self.avatars = list.avatars;
+        let held = std::mem::replace(&mut self.avatars, list.avatars);
+        let (newer, known) = (&self.newer_avatars, |id: &String| {
+            held.iter().any(|avatar| avatar.avatar_id == *id)
+        });
+        // One that is newer and not held was removed.
+        self.avatars
+            .retain(|listed| !newer.contains(&listed.avatar_id) || known(&listed.avatar_id));
+        for avatar in held {
+            if self.newer_avatars.contains(&avatar.avatar_id) {
+                self.put(avatar);
+            }
+        }
         let building: Vec<String> = (self.avatars.iter())
             .filter(|avatar| self.is_building(&avatar.avatar_id))
             .map(|avatar| avatar.avatar_id.clone())
@@ -61,13 +83,19 @@ impl Avatars {
         self.bindings = list
             .bindings
             .into_iter()
-            .map(|listed| {
-                let kept = held
-                    .remove(&listed.workspace_id)
-                    .filter(|known| revision_exceeds(&known.revision, &listed.revision));
-                (listed.workspace_id.clone(), kept.unwrap_or(listed))
+            .filter_map(|listed| {
+                let known = held.remove(&listed.workspace_id);
+                // One that is newer and not held went with its workspace.
+                if known.is_none() && self.newer_bindings.contains(&listed.workspace_id) {
+                    return None;
+                }
+                let kept =
+                    known.filter(|known| revision_exceeds(&known.revision, &listed.revision));
+                Some((listed.workspace_id.clone(), kept.unwrap_or(listed)))
             })
             .collect();
+        held.retain(|workspace_id, _| self.newer_bindings.contains(workspace_id));
+        self.bindings.extend(held);
     }
 
     /// `avatar.build.progress`: what the engine is doing for `avatar_id` and how far. Heard late, after
@@ -98,6 +126,7 @@ impl Avatars {
 
     pub fn changed(&mut self, event: AvatarChangedEvent) {
         if event.removed == Some(true) {
+            self.newer_avatars.insert(event.avatar_id.clone());
             self.avatars
                 .retain(|avatar| avatar.avatar_id != event.avatar_id);
             self.steps.remove(&event.avatar_id);
@@ -114,6 +143,7 @@ impl Avatars {
 
     /// An avatar the engine answered a call with, or announced: it replaces the one held.
     pub fn record_avatar(&mut self, avatar: Avatar) {
+        self.newer_avatars.insert(avatar.avatar_id.clone());
         if avatar
             .build
             .as_ref()
@@ -124,6 +154,18 @@ impl Avatars {
         if lost_its_package(&avatar) {
             self.requested.remove(&avatar.avatar_id);
         }
+        self.put(avatar);
+    }
+
+    /// The answer of a rename. An avatar removed while the answer was on its way stays removed.
+    pub fn record_renamed(&mut self, avatar: Avatar) {
+        let id = &avatar.avatar_id;
+        if self.avatar(id).is_some() || !self.newer_avatars.contains(id) {
+            self.record_avatar(avatar);
+        }
+    }
+
+    fn put(&mut self, avatar: Avatar) {
         match self
             .avatars
             .iter_mut()
@@ -137,6 +179,7 @@ impl Avatars {
     /// A binding replaces the one held only when its revision is higher: an event replayed late
     /// must not undo what the client has read since.
     pub fn record_binding(&mut self, binding: AvatarBinding) {
+        self.newer_bindings.insert(binding.workspace_id.clone());
         if self
             .bindings
             .get(&binding.workspace_id)
@@ -228,6 +271,7 @@ impl Avatars {
     }
 
     pub fn forget(&mut self, workspace_id: &str) {
+        self.newer_bindings.insert(workspace_id.to_owned());
         self.bindings.remove(workspace_id);
     }
 
