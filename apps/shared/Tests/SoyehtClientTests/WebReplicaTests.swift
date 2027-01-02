@@ -100,6 +100,147 @@ private let backgroundReload = WebCommandParams(
   #expect(handoff.allowsCommandStep(agentCommand: true))
 }
 
+@Test func onlyCommandsThatMoveOrReadTheWholePageNeedATurn() {
+  func make(_ command: WebCommandKind, args: JsonValue = .object([:])) -> WebCommandParams {
+    WebCommandParams(
+      paneId: "web-1", command: command, args: args, timeoutMs: 1_000, operationKey: "op")
+  }
+  for moving in [
+    make(.navigate), make(.scroll), make(.read),
+    make(.screenshot, args: .object(["fullPage": .bool(true)])),
+  ] {
+    #expect(WebPaneTurns.needsTurn(moving), "\(moving.command)")
+  }
+  for looking in [
+    make(.screenshot), make(.screenshot, args: .object(["fullPage": .bool(false)])),
+    make(.snapshot), make(.wait), make(.console), make(.network), make(.resize),
+    make(.click), make(.type), make(.press), make(.hover), make(.select), make(.evaluate),
+  ] {
+    #expect(!WebPaneTurns.needsTurn(looking), "\(looking.command)")
+  }
+}
+
+@MainActor @Test func paneTurnsRunInOrderWhileLookOnlyAndOtherPaneCommandsDoNotWait() async throws {
+  let neverGate = HeldGate()
+  let pane1 = WebPaneTurns(sleep: { _ in await neverGate.wait() })
+  let pane2 = WebPaneTurns(sleep: { _ in await neverGate.wait() })
+  let gateA = HeldGate()
+  let gateB = HeldGate()
+  var order: [String] = []
+  let deadline = ContinuousClock.now + .seconds(60)
+
+  let taskA = Task {
+    try await pane1.run(if: true, agent: true, deadline: deadline) {
+      order.append("A-start")
+      await gateA.wait()
+      order.append("A-end")
+    }
+  }
+  try await waitUntil { order == ["A-start"] }
+
+  let taskB = Task {
+    try await pane1.run(if: true, agent: true, deadline: deadline) {
+      order.append("B-start")
+      await gateB.wait()
+      order.append("B-end")
+    }
+  }
+  try await waitUntil { pane1.waitingCount == 1 }
+  let taskC = Task {
+    try await pane1.run(if: true, agent: false, deadline: deadline) {
+      order.append("C")
+    }
+  }
+  try await waitUntil { pane1.waitingCount == 2 }
+
+  // A look-only command in the same pane and a moving command in another pane do not wait.
+  try await pane1.run(if: false, agent: true, deadline: deadline) { order.append("look") }
+  try await pane2.run(if: true, agent: true, deadline: deadline) { order.append("other") }
+  #expect(order == ["A-start", "look", "other"])
+
+  await gateA.open()
+  try await waitUntil { order.contains("B-start") }
+  #expect(!order.contains("C"))
+  await gateB.open()
+  try await taskA.value
+  try await taskB.value
+  try await taskC.value
+  await neverGate.open()
+  #expect(order == ["A-start", "look", "other", "A-end", "B-start", "B-end", "C"])
+}
+
+@MainActor @Test func aWaitingCommandLeavesTheLineOnTimeoutCancellationOrPersonTakeover()
+  async throws
+{
+  let timeoutGate = HeldGate()
+  let neverGate = HeldGate()
+  let shortDeadline = ContinuousClock.now
+  let longDeadline = shortDeadline + .seconds(60)
+  let turns = WebPaneTurns(sleep: { deadline in
+    await (deadline == shortDeadline ? timeoutGate : neverGate).wait()
+  })
+  let gateA = HeldGate()
+  var startedA = false
+  var ranPerson = false
+
+  let taskA = Task {
+    try await turns.run(if: true, agent: true, deadline: longDeadline) {
+      startedA = true
+      await gateA.wait()
+    }
+  }
+  try await waitUntil { startedA }
+
+  let timedOut = Task {
+    try await turns.run(if: true, agent: true, deadline: shortDeadline) {}
+  }
+  try await waitUntil { turns.waitingCount == 1 }
+  let cancelled = Task {
+    try await turns.run(if: true, agent: true, deadline: longDeadline) {}
+  }
+  try await waitUntil { turns.waitingCount == 2 }
+  let takenOver = Task {
+    try await turns.run(if: true, agent: true, deadline: longDeadline) {}
+  }
+  try await waitUntil { turns.waitingCount == 3 }
+  let person = Task {
+    try await turns.run(if: true, agent: false, deadline: longDeadline) { ranPerson = true }
+  }
+  try await waitUntil { turns.waitingCount == 4 }
+
+  await timeoutGate.open()
+  do {
+    try await timedOut.value
+    Issue.record("expected timeout")
+  } catch let ClientFailure.webHost(kind, _) {
+    #expect(kind == .internal_error)
+  }
+  #expect(turns.waitingCount == 3)
+
+  cancelled.cancel()
+  do {
+    try await cancelled.value
+    Issue.record("expected cancellation")
+  } catch is CancellationError {}
+  #expect(turns.waitingCount == 2)
+
+  turns.personTookOver()
+  do {
+    try await takenOver.value
+    Issue.record("expected human_took_over")
+  } catch let ClientFailure.webHost(kind, _) {
+    #expect(kind == .human_took_over)
+  }
+  #expect(turns.waitingCount == 1)
+
+  await gateA.open()
+  try await taskA.value
+  try await person.value
+  await neverGate.open()
+  #expect(ranPerson)
+  #expect(turns.waitingCount == 0)
+}
+
 @Test func thePaneSaysWhoDrivesItAsTheVectorSays() throws {
   let cases = try ContractVector.load("web-control")["badges"].array ?? []
   #expect(!cases.isEmpty)
