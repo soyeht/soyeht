@@ -611,6 +611,23 @@ fn tasks_header_keeps_close_in_window_with_a_60_char_workspace_name(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_narrow_panel_scrolls_the_task_list_inside_itself(cx: &mut TestAppContext) {
+    let mut snapshot = testing::snapshot("terminal");
+    snapshot.tasks = vec![testing::typed(json!({
+        "title": "Sum", "state": "todo", "taskId": "T-1", "priority": "medium", "phrase": "",
+        "createdBy": "user", "workspaceId": "w", "dependencies": [], "description": "",
+        "createdAt": "2026-12-30T00:00:00Z", "mustNotChange": "", "currentAttempt": 0,
+        "version": 1, "updatedAt": "2026-12-30T00:00:00Z", "prContract": false
+    }))];
+    let workbench = tasks_of(cx, snapshot);
+    workbench.update(cx, |this, _| {
+        this.tasks_ui.view = crate::tasks_ui::TaskView::List;
+    });
+    let window = draw_at(cx, 960.0, 640.0, AnyView::from(workbench));
+    assert_in_window(window, (960.0, 640.0), &["task-list"]);
+}
+
+#[gpui::test]
 fn unfinished_move_banner_wraps_when_its_text_is_long(cx: &mut TestAppContext) {
     let banner_height = |cx: &mut TestAppContext, peer: &str| {
         let mut snapshot = testing::snapshot("terminal");
