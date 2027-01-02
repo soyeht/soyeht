@@ -133,10 +133,16 @@ public enum TaskPresentation {
     return role(task.state)
   }
 
-  /// "10 tasks · 3 in progress · 2 need you".
+  /// "10 tasks · 3 in progress · 2 need you", and "1 task · 0 in progress · 1 needs you".
   public static func summary(tasks: [TaskRecord], attention: Int) -> String {
     let active = tasks.filter { $0.state == .in_progress }.count
-    return "\(tasks.count) tasks · \(active) in progress · \(attention) need you"
+    let noun = tasks.count == 1 ? "task" : "tasks"
+    return "\(tasks.count) \(noun) · \(active) in progress · \(needYou(attention))"
+  }
+
+  /// "1 needs you", "2 need you".
+  public static func needYou(_ count: Int) -> String {
+    "\(count) \(count == 1 ? "needs" : "need") you"
   }
 
   /// The tasks the Dispatch menu offers: to do or in review, unowned and not blocked.

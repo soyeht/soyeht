@@ -211,14 +211,16 @@ pub fn indicator(task: &Task) -> Role {
     state_role(&task.state)
 }
 
-/// "10 tasks · 3 in progress · 2 need you".
+/// "10 tasks · 3 in progress · 2 need you", and "1 task · 0 in progress · 1 needs you".
 pub fn summary(tasks: &[&Task], attention: usize) -> String {
     let active = tasks
         .iter()
         .filter(|task| task.state == TaskState::InProgress)
         .count();
+    let noun = if tasks.len() == 1 { "task" } else { "tasks" };
+    let verb = if attention == 1 { "needs" } else { "need" };
     format!(
-        "{} tasks \u{b7} {active} in progress \u{b7} {attention} need you",
+        "{} {noun} \u{b7} {active} in progress \u{b7} {attention} {verb} you",
         tasks.len()
     )
 }

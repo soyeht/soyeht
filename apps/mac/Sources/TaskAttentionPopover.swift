@@ -10,7 +10,7 @@ struct AttentionPopover: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      Text("\(items.count) need you")
+      Text(TaskPresentation.needYou(items.count))
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
       if items.isEmpty {
         Text("Nothing needs your attention.")

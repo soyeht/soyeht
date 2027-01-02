@@ -426,7 +426,7 @@ fn footer(
         .pt(px(space::X6))
         .child(
             grow()
-                .truncate()
+                .min_w_0()
                 .chrome()
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(type_scale::CONTROL))
