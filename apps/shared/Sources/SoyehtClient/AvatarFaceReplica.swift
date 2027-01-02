@@ -15,6 +15,8 @@ public final class AvatarFaceReplica: ClientReplica {
   public private(set) var models: AvatarModelsStatus?
   /// The last step of an install that runs.
   private(set) var modelStep: AvatarBuildStep?
+  @ObservationIgnored private var providersVersion: UInt64 = 0
+  @ObservationIgnored private var modelsVersion: UInt64 = 0
 
   /// Reads the catalogue and the models from an engine that offers `avatars`. An older engine
   /// that does not know the calls leaves the screen without a face section's actions.
@@ -25,11 +27,20 @@ public final class AvatarFaceReplica: ClientReplica {
 
   func refresh(through client: EngineClient) async {
     do {
-      providers = try await client.request(.avatarProviders, .encoded(AvatarProvidersParams()))
+      let providersAt = providersVersion
+      let fetched = try await client.request(.avatarProviders, .encoded(AvatarProvidersParams()))
         .decoded(AvatarProvidersResult.self).providers
-      apply(
-        try await client.request(.avatarModelsStatus, .encoded(AvatarModelsStatusParams()))
-          .decoded(AvatarModelsStatus.self))
+      if providersVersion == providersAt {
+        providers = fetched
+        providersVersion &+= 1
+      }
+      let modelsAt = modelsVersion
+      let status = try await client.request(
+        .avatarModelsStatus, .encoded(AvatarModelsStatusParams())
+      ).decoded(AvatarModelsStatus.self)
+      if modelsVersion == modelsAt {
+        apply(status)
+      }
     } catch {
       ClientDiagnostics.reportOnce("avatar_face_not_read", key: "load", error: error)
     }
@@ -47,11 +58,13 @@ public final class AvatarFaceReplica: ClientReplica {
   }
 
   func apply(_ status: AvatarModelsStatus) {
+    modelsVersion &+= 1
     models = status
     if !status.installing { modelStep = nil }
   }
 
   func record(_ provider: AvatarImageProvider) {
+    providersVersion &+= 1
     if let index = providers.firstIndex(where: { $0.id == provider.id }) {
       providers[index] = provider
     } else {
@@ -62,12 +75,17 @@ public final class AvatarFaceReplica: ClientReplica {
   public func provider(_ id: String) -> AvatarImageProvider? { providers.first { $0.id == id } }
 
   func reset() {
+    providersVersion &+= 1
+    modelsVersion &+= 1
     providers = []
     models = nil
     modelStep = nil
   }
 
-  func cancelInFlight() {}
+  func cancelInFlight() {
+    providersVersion &+= 1
+    modelsVersion &+= 1
+  }
 }
 
 extension AvatarFaceReplica {
@@ -75,9 +93,12 @@ extension AvatarFaceReplica {
   /// person's press of the button asks for. The answer says the install runs; its end is
   /// `avatar.models.changed`.
   public func installModels(through client: EngineClient) async throws {
-    apply(
-      try await client.request(.avatarModelsInstall, .encoded(AvatarModelsInstallParams()))
-        .decoded(AvatarModelsStatus.self))
+    let modelsAt = modelsVersion
+    let status = try await client.request(
+      .avatarModelsInstall, .encoded(AvatarModelsInstallParams())
+    ).decoded(AvatarModelsStatus.self)
+    // An install that ended already has said so with its event.
+    if modelsVersion == modelsAt { apply(status) }
   }
 
   /// Gives the engine the person's key for `providerId` at `endpoint` (the entry's own address
@@ -111,8 +132,9 @@ extension AvatarFaceReplica {
     let params = AvatarFramesGenerateParams(
       avatarId: avatarId, providerId: providerId, endpoint: endpoint, model: model,
       idempotencyKey: UUID().uuidString)
-    client.avatars.record(
-      try await client.mutation(.avatarFramesGenerate, params)
-        .decoded(AvatarBuildResult.self).avatar)
+    let started = client.avatars.changes.count
+    let avatar = try await client.mutation(.avatarFramesGenerate, params)
+      .decoded(AvatarBuildResult.self).avatar
+    client.avatars.record(avatar, since: started)
   }
 }

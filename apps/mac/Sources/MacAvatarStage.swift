@@ -15,7 +15,7 @@ struct MacAvatarStage: View {
   var body: some View {
     AvatarPaneStage(
       session: session, style: MacTheme.agentConversation, background: MacTheme.canvas,
-      visible: !window.covered, appActive: window.appActive, docked: true
+      visible: isVisible && !window.covered, appActive: window.appActive, docked: true
     )
     .background(WindowSightReader(sight: $window))
     .onChange(of: isVisible, initial: true) { _, shown in syncShown(shown) }

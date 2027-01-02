@@ -238,3 +238,163 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
   #expect(model.endpointShown == "https://other.example.com/v1")
   #expect(model.modelShown == "other-model")
 }
+
+/// Delays one `refresh` request so a newer change can land while it is in flight.
+@MainActor private func holdRequest(
+  _ held: RequestMethod, returning stale: JsonValue, on client: EngineClient
+) -> (started: HeldGate, release: HeldGate) {
+  let base = client.requestStub
+  let started = HeldGate()
+  let release = HeldGate()
+  client.requestStub = { method, params in
+    if method == held {
+      await started.open()
+      await release.wait()
+      return stale
+    }
+    guard let base else { throw ClientFailure.invalidFrame }
+    return try await base(method, params)
+  }
+  return (started, release)
+}
+
+@MainActor @Test func aStaleRefreshDoesNotOverwriteANewerKeyChange() async throws {
+  let (client, model, engine) = await bench()
+  let stale = try JsonValue.encoded(AvatarProvidersResult(providers: engine.providers))
+  let gate = holdRequest(.avatarProviders, returning: stale, on: client)
+  model.choose(client.avatarFace.providers[1])
+  model.endpoint = "https://images.example.com/v1"
+
+  let refresh = Task { await model.refresh() }
+  await gate.started.wait()
+  model.keyText = "sk-fresh-key"
+  await model.saveKey()
+  #expect(model.hasKey)
+
+  await gate.release.open()
+  await refresh.value
+  #expect(model.hasKey)
+}
+
+@MainActor @Test func aStaleRefreshDoesNotOverwriteAnInstallInProgress() async throws {
+  let (client, model, engine) = await bench()
+  let stale = try JsonValue.encoded(engine.models)
+  let gate = holdRequest(.avatarModelsStatus, returning: stale, on: client)
+
+  let refresh = Task { await model.refresh() }
+  await gate.started.wait()
+  await model.installModels()
+  try client.avatarFace.applyProgress(
+    .encoded(AvatarModelsProgressEvent(stage: "face-detector", done: 1, total: 3)))
+  #expect(model.state.action == .none && model.state.progress?.done == 1)
+
+  await gate.release.open()
+  await refresh.value
+  #expect(client.avatarFace.models?.installing == true)
+  #expect(model.state.action == .none)
+  #expect(model.state.caption == "Installing the face models (1 of 3)")
+}
+
+@MainActor @Test func cancelInFlightDropsAStaleRefreshReply() async throws {
+  let (client, model, engine) = await bench()
+  let stale = try JsonValue.encoded(AvatarProvidersResult(providers: [engine.providers[0]]))
+  let gate = holdRequest(.avatarProviders, returning: stale, on: client)
+
+  let refresh = Task { await model.refresh() }
+  await gate.started.wait()
+  client.avatarFace.cancelInFlight()
+  await gate.release.open()
+  await refresh.value
+  #expect(client.avatarFace.providers.count == 2)
+}
+
+private func changedEvent(
+  _ avatarId: String, avatar: Avatar? = nil, binding: AvatarBinding? = nil, removed: Bool? = nil
+) -> AvatarChangedEvent {
+  AvatarChangedEvent(
+    eventId: "ev-\(avatarId)", at: "2026-12-01T10:00:01Z", avatarId: avatarId, avatar: avatar,
+    binding: binding, removed: removed)
+}
+
+@MainActor @Test func aLateFaceOrRenameReplyDoesNotOverwriteOrResurrectAnEvent() async throws {
+  let (client, model, _) = await bench()
+  client.avatarFace.apply(AvatarModelsStatus(models: [], installing: false))
+  let building = try JsonValue.encoded(
+    AvatarBuildResult(avatar: avatar(build: AvatarBuild(state: "building"))))
+  let buildGate = holdRequest(.avatarFramesGenerate, returning: building, on: client)
+
+  let making = Task { await model.perform() }
+  await buildGate.started.wait()
+  client.avatars.apply(
+    changedEvent(
+      "a1", avatar: avatar(build: AvatarBuild(state: "failed", failure: "provider_unreachable"))))
+  await buildGate.release.open()
+  await making.value
+  #expect(client.avatars.avatar("a1")?.build?.state == "failed")
+  #expect(model.state.action == .tryAgain)
+
+  let renamed = try JsonValue.encoded(
+    AvatarRenameResult(
+      avatar: Avatar(
+        avatarId: "a1", name: "Renamed", kind: "uploaded",
+        sourceHash: String(repeating: "a", count: 64), createdAt: "2026-12-01T10:00:00Z")))
+  let renameGate = holdRequest(.avatarRename, returning: renamed, on: client)
+  let renaming = Task { try await client.avatars.rename("a1", to: "Renamed", through: client) }
+  await renameGate.started.wait()
+  client.avatars.apply(changedEvent("a1", removed: true))
+  await renameGate.release.open()
+  _ = try await renaming.value
+  #expect(client.avatars.avatar("a1") == nil)
+}
+
+@MainActor @Test func aLateInstallReplyDoesNotOverwriteANewerModelsEvent() async throws {
+  let (client, model, engine) = await bench()
+  var installing = engine.models
+  installing.installing = true
+  let gate = holdRequest(.avatarModelsInstall, returning: try .encoded(installing), on: client)
+
+  let install = Task { await model.perform() }
+  await gate.started.wait()
+  try client.avatarFace.applyStatus(
+    .encoded(
+      AvatarModelsStatus(
+        models: [AvatarModel(id: "face-detector", installed: true)], installing: false)))
+  await gate.release.open()
+  await install.value
+  #expect(client.avatarFace.models?.installing == false)
+  #expect(model.state.action == .makeFace)
+}
+
+@MainActor @Test func aListReplyKeepsEventsThatArrivedWhileItWasInFlight() async throws {
+  let (client, _, _) = await bench()
+  let staleList = try JsonValue.encoded(
+    AvatarListResult(avatars: [avatar(build: AvatarBuild(state: "building"))], bindings: []))
+  let gate = holdRequest(.avatarList, returning: staleList, on: client)
+
+  let refresh = Task { try await client.avatars.refresh(from: client) }
+  await gate.started.wait()
+  let added = Avatar(
+    avatarId: "a2", name: "Noor", kind: "uploaded", sourceHash: String(repeating: "b", count: 64),
+    createdAt: "2026-12-01T10:00:00Z")
+  let bound = AvatarBinding(
+    workspaceId: "w1", avatarId: "a1", harness: "claude", persona: "", revision: "1")
+  client.avatars.apply(
+    changedEvent("a1", avatar: avatar(build: AvatarBuild(state: "ready")), binding: bound))
+  client.avatars.apply(changedEvent("a2", avatar: added))
+  await gate.release.open()
+  try await refresh.value
+
+  #expect(client.avatars.binding(for: "w1")?.avatarId == "a1")
+  #expect(client.avatars.avatar("a1")?.build?.state == "ready")
+  #expect(client.avatars.avatar("a2")?.name == "Noor")
+
+  let withBoth = try JsonValue.encoded(
+    AvatarListResult(avatars: [avatar(), added], bindings: [bound]))
+  let deleteGate = holdRequest(.avatarList, returning: withBoth, on: client)
+  let second = Task { try await client.avatars.refresh(from: client) }
+  await deleteGate.started.wait()
+  client.avatars.apply(changedEvent("a2", removed: true))
+  await deleteGate.release.open()
+  try await second.value
+  #expect(client.avatars.avatar("a2") == nil)
+}

@@ -470,3 +470,51 @@ func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing(stopped: Bool
   await settle { library.faceVersion(for: "a1") > versionListed }
   #expect(await library.keptHash(for: "a1") == nil)
 }
+
+@MainActor private final class PausingReader: AvatarPackageReading {
+  let engine: FakeEngine
+  let entered = HeldGate()
+  let release = HeldGate()
+  var reads = 0
+
+  init(_ engine: FakeEngine) { self.engine = engine }
+
+  func readPackageRange(
+    avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
+  ) async throws -> AvatarPackageChunk {
+    reads += 1
+    if reads == 1 {
+      await entered.open()
+      await release.wait()
+    }
+    return try await engine.readPackageRange(
+      avatarId: avatarId, packageHash: packageHash, path: path, offset: offset, length: length)
+  }
+}
+
+@MainActor @Test(arguments: [true, false])
+func forgetCancelsARunningDownloadWithoutInstallingTheStalePackage(byId: Bool) async throws {
+  let (library, root) = library()
+  defer {
+    do {
+      try FileManager.default.removeItem(at: root)
+    } catch {
+      // ignored: best-effort cleanup of test directory
+    }
+  }
+  let engine = FakeEngine(files: FakeEngine.sample(9))
+  let reader = PausingReader(engine)
+  var notified: [String] = []
+  library.onKept = { notified.append($0) }
+
+  let bringing = Task { try await library.bring(engine.avatar, reader: reader) }
+  await reader.entered.wait()
+  let forgetting = byId ? library.forget("a1") : library.forget(keeping: ["other"])
+  await reader.release.open()
+
+  await #expect(throws: CancellationError.self) { _ = try await bringing.value }
+  await forgetting.value
+  #expect(reader.reads == 1)
+  #expect(await library.keptHash(for: "a1") == nil)
+  #expect(notified.isEmpty)
+}
